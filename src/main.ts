@@ -1,0 +1,368 @@
+import { MarkdownView, Notice, Plugin, requestUrl, type Editor, type MarkdownPostProcessorContext } from 'obsidian';
+import { promises as fs } from 'node:fs';
+import { dirname, isAbsolute, resolve } from 'node:path';
+import { normalizeCardsIndex } from './cards';
+import type { TextCache } from './cache';
+import { loadJsonWithFallback, type HttpGet, type LocalTextReader } from './data-source';
+import { createLivePreviewExtension } from './live-preview';
+import { expandHome, resolveExternalFilePath } from './paths';
+import { loadPhotoData } from './photo-source';
+import { buildPreviewModel, type PreviewContext } from './preview';
+import { renderPreviewModel } from './preview-dom';
+import { parseShortcodeBlock } from './shortcodes';
+import { ShortcodeSuggest } from './suggest';
+import { INSERT_TEMPLATES, type InsertTemplateKey } from './templates';
+import { DEFAULT_SETTINGS, type AstroBlogSettings, type CardsPickerSnapshot, type PhotoData, type PickerCard } from './types';
+import { CardPickerModal } from './ui/CardPickerModal';
+import { CreateArticleModal } from './ui/CreateArticleModal';
+import { PhotosPickerModal } from './ui/PhotosPickerModal';
+import { AstroBlogSettingTab } from './ui/SettingsTab';
+
+/** 桌面版文件缓存：Vault 相对路径 / 绝对路径 / ~ 均可；写入使用同目录临时文件再 rename。 */
+class DesktopTextCache implements TextCache {
+    constructor(private readonly basePath: string) {}
+
+    private resolvePath(pathText: string): string {
+        const expanded = expandHome(pathText).replace(/\\/g, '/');
+        return isAbsolute(expanded) ? expanded : resolve(this.basePath, expanded);
+    }
+
+    async read(pathText: string): Promise<string | null> {
+        try {
+            return await fs.readFile(this.resolvePath(pathText), 'utf8');
+        } catch {
+            return null;
+        }
+    }
+
+    async write(pathText: string, content: string): Promise<void> {
+        const target = this.resolvePath(pathText);
+        await fs.mkdir(dirname(target), { recursive: true });
+        const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
+        await fs.writeFile(tmp, content, 'utf8');
+        await fs.rename(tmp, target);
+    }
+}
+
+export default class AstroBlogPublisherPlugin extends Plugin {
+    settings: AstroBlogSettings = { ...DEFAULT_SETTINGS };
+    private cardsSnapshot: CardsPickerSnapshot | null = null;
+    private photoData: PhotoData | null = null;
+    private photoError = '';
+    private photoTokenNotice = '';
+    private photoFallbackUsed = false;
+    private cardsError = '';
+    private dataVersion = 0;
+    private readingRenderers = new Set<() => void>();
+    private cache!: TextCache;
+    private cardsLoading: Promise<void> | null = null;
+    private photosLoading: Promise<void> | null = null;
+
+    async onload(): Promise<void> {
+        await this.loadSettings();
+        this.cache = new DesktopTextCache(this.vaultBasePath());
+
+        this.addSettingTab(new AstroBlogSettingTab(this.app, this));
+        this.registerCommands();
+        this.registerEditorMenu();
+        this.registerReadingView();
+        this.registerEditorExtension(
+            createLivePreviewExtension({
+                getPreviewContext: () => this.previewContext(),
+                getVersion: () => this.dataVersion
+            })
+        );
+        this.registerEditorSuggest(new ShortcodeSuggest(this));
+
+        // 不阻塞启动；后台读取失败时保留旧缓存并在界面提示。
+        void this.ensureCardsLoaded();
+        void this.ensurePhotosLoaded();
+    }
+
+    async loadSettings(): Promise<void> {
+        const loaded = (await this.loadData()) as Partial<AstroBlogSettings> | null;
+        this.settings = { ...DEFAULT_SETTINGS, ...(loaded || {}) };
+        this.settings.cardsIndexUrl = String(this.settings.cardsIndexUrl ?? '').trim();
+        this.settings.cardsIndexLocalPath = String(this.settings.cardsIndexLocalPath ?? '').trim();
+        this.settings.photoApiBase = String(this.settings.photoApiBase ?? '').trim().replace(/\/+$/, '');
+        this.settings.photoManifestFallbackUrl = String(this.settings.photoManifestFallbackUrl ?? '').trim();
+    }
+
+    async saveSettings(): Promise<void> {
+        await this.saveData(this.settings);
+    }
+
+    private registerCommands(): void {
+        this.addCommand({ id: 'new-blog-article', name: '新建博客文章（Frontmatter 模板）', callback: () => this.openCreateArticle() });
+        const inserts: Array<{ id: string; name: string; key: InsertTemplateKey }> = [
+            { id: 'insert-gallery', name: '插入 gallery 多图', key: 'gallery' },
+            { id: 'insert-photos', name: '插入 photos 相册（模板）', key: 'photos' },
+            { id: 'insert-card', name: '插入 card 卡片（模板）', key: 'card' },
+            { id: 'insert-bookmark', name: '插入 bookmark 书签', key: 'bookmark' },
+            { id: 'insert-embed', name: '插入 embed 嵌入', key: 'embed' },
+            { id: 'insert-video', name: '插入 video 视频', key: 'video' },
+            { id: 'insert-info-callout', name: '插入 [!info] 提示块', key: 'infoCallout' },
+            { id: 'insert-faq-callout', name: '插入 [!faq]- 折叠块', key: 'faqCallout' },
+            { id: 'insert-image', name: '插入单图/图注', key: 'image' },
+            { id: 'insert-image-wide', name: '插入宽图（<!-- wide -->）/图注', key: 'imageWide' }
+        ];
+        for (const item of inserts) {
+            this.addCommand({ id: item.id, name: item.name, editorCallback: (editor) => this.insertText(INSERT_TEMPLATES[item.key], editor) });
+        }
+        this.addCommand({ id: 'open-card-picker', name: '打开 8 类时间线卡片选择器', callback: () => this.openCardPicker() });
+        this.addCommand({ id: 'open-photos-picker', name: '打开照片/动态相册选择器', callback: () => this.openPhotosPicker() });
+        this.addCommand({
+            id: 'refresh-public-data',
+            name: '刷新公开卡片与照片数据',
+            callback: async () => {
+                const [cards, photos] = await Promise.all([this.reloadCards(), this.reloadPhotos()]);
+                new Notice(`卡片：${cards}\n照片：${photos}`);
+            }
+        });
+    }
+
+    private registerEditorMenu(): void {
+        this.registerEvent(
+            this.app.workspace.on('editor-menu', (menu) => {
+                menu.addSeparator();
+                menu.addItem((item) =>
+                    item
+                        .setTitle('插入公开卡片…')
+                        .setIcon('layout-list')
+                        .onClick(() => this.openCardPicker())
+                );
+                menu.addItem((item) =>
+                    item
+                        .setTitle('插入照片/相册…')
+                        .setIcon('image')
+                        .onClick(() => this.openPhotosPicker())
+                );
+                menu.addItem((item) =>
+                    item
+                        .setTitle('插入 gallery 多图')
+                        .setIcon('images')
+                        .onClick(() => this.insertText(INSERT_TEMPLATES.gallery))
+                );
+                menu.addItem((item) =>
+                    item
+                        .setTitle('新建博客文章模板')
+                        .setIcon('file-plus')
+                        .onClick(() => this.openCreateArticle())
+                );
+            })
+        );
+    }
+
+    private registerReadingView(): void {
+        for (const language of ['gallery', 'photos', 'card', 'bookmark', 'embed', 'video']) {
+            this.registerMarkdownCodeBlockProcessor(language, (source, el, _ctx: MarkdownPostProcessorContext) => {
+                const parsed = parseShortcodeBlock(language, source);
+                const render = () => {
+                    if (!el.isConnected) {
+                        this.readingRenderers.delete(render);
+                        return;
+                    }
+                    el.classList.add('abp-reading-preview');
+                    if (!parsed) {
+                        el.textContent = '短代码无法解析，请检查字段格式。';
+                        return;
+                    }
+                    try {
+                        renderPreviewModel(buildPreviewModel(parsed, this.previewContext()), el);
+                    } catch (error) {
+                        el.textContent = `预览失败：${error instanceof Error ? error.message : String(error)}`;
+                    }
+                };
+                this.readingRenderers.add(render);
+                render();
+            });
+        }
+    }
+
+    /** 统一插入文本；无活动 Markdown 编辑器时提示。 */
+    insertText(text: string, editorOverride?: Editor): void {
+        const editor = editorOverride ?? this.app.workspace.getActiveViewOfType(MarkdownView)?.editor;
+        if (!editor) {
+            new Notice('请先打开一篇 Markdown 笔记再插入。');
+            return;
+        }
+        const cursor = editor.getCursor();
+        const line = editor.getLine(cursor.line);
+        const prefix = line.trim() ? '\n\n' : '';
+        editor.replaceSelection(`${prefix}${text}\n`);
+    }
+
+    openCreateArticle(): void {
+        new CreateArticleModal(this.app, this).open();
+    }
+
+    openCardPicker(): void {
+        new CardPickerModal(this.app, this).open();
+    }
+
+    openPhotosPicker(): void {
+        new PhotosPickerModal(this.app, this).open();
+    }
+
+    private async httpGet(url: string, timeoutMs: number, headers?: Record<string, string>): Promise<{ status: number; text: string }> {
+        const request = requestUrl({ url, method: 'GET', headers, throw: false });
+        const timeout = new Promise<never>((_, reject) => {
+            setTimeout(() => reject(new Error(`请求超时（${timeoutMs}ms）`)), timeoutMs);
+        });
+        const response = await Promise.race([request, timeout]);
+        return { status: response.status, text: response.text };
+    }
+
+    private localText: LocalTextReader = async (pathText: string) => {
+        try {
+            return await fs.readFile(this.resolveLocalPath(pathText), 'utf8');
+        } catch {
+            return null;
+        }
+    };
+
+    private resolveLocalPath(pathText: string): string {
+        const base = this.vaultBasePath();
+        const expanded = expandHome(pathText).replace(/\\/g, '/');
+        return isAbsolute(expanded) ? expanded : resolve(base, expanded);
+    }
+
+    private vaultBasePath(): string {
+        const adapter = this.app.vault.adapter as unknown as { getBasePath?: () => string };
+        return typeof adapter.getBasePath === 'function' ? adapter.getBasePath() : process.cwd();
+    }
+
+    previewContext(): PreviewContext {
+        return { cards: this.cardsSnapshot?.items ?? [], photoData: this.photoData };
+    }
+
+    getCards(): PickerCard[] {
+        return this.cardsSnapshot?.items ?? [];
+    }
+
+    getPhotoData(): PhotoData | null {
+        return this.photoData;
+    }
+
+    getPhotoLoadError(): string {
+        return this.photoError;
+    }
+
+    async ensureCardsLoaded(): Promise<void> {
+        if (this.cardsSnapshot) return;
+        if (this.cardsLoading) return this.cardsLoading;
+        this.cardsLoading = this.loadCards().finally(() => {
+            this.cardsLoading = null;
+        });
+        return this.cardsLoading;
+    }
+
+    async ensurePhotosLoaded(): Promise<void> {
+        if (this.photoData) return;
+        if (this.photosLoading) return this.photosLoading;
+        this.photosLoading = this.loadPhotos().finally(() => {
+            this.photosLoading = null;
+        });
+        return this.photosLoading;
+    }
+
+    /** 只读清单令牌只从 Vault 外的本机文件读取；命中 Vault 内（含符号链接）或不存在时返回空，不记录内容。 */
+    private async readPhotoSyncToken(): Promise<string> {
+        const pathText = String(this.settings.photoSyncTokenFile || '').trim();
+        if (!pathText) return '';
+        const resolved = await resolveExternalFilePath(pathText, { vaultBase: this.vaultBasePath() });
+        if (!resolved.path) {
+            if (resolved.error) this.photoTokenNotice = resolved.error;
+            return '';
+        }
+        try {
+            const text = await fs.readFile(resolved.path, 'utf8');
+            const trimmed = text.trim();
+            if (!trimmed) return '';
+            if (trimmed.startsWith('{')) {
+                const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+                return String(parsed.PHOTOS_SYNC_TOKEN ?? parsed.photoSyncToken ?? parsed.syncToken ?? '').trim();
+            }
+            return trimmed;
+        } catch {
+            return '';
+        }
+    }
+
+    private async loadCards(): Promise<void> {
+        try {
+            const result = await loadJsonWithFallback<CardsPickerSnapshot>({
+                url: this.settings.cardsIndexUrl,
+                localPath: this.settings.cardsIndexLocalPath,
+                cache: this.cache,
+                cachePath: this.settings.cardsCachePath,
+                http: this.httpGet,
+                local: this.localText,
+                parse: (raw) => normalizeCardsIndex(raw),
+                timeoutMs: this.settings.requestTimeoutMs
+            });
+            if (result.data) {
+                this.cardsSnapshot = result.data;
+                this.cardsError = result.error || '';
+                this.bumpVersion();
+            } else {
+                this.cardsError = result.error || '卡片索引为空';
+            }
+        } catch (error) {
+            this.cardsError = error instanceof Error ? error.message : String(error);
+        }
+    }
+
+    private async loadPhotos(): Promise<void> {
+        try {
+            this.photoTokenNotice = '';
+            const token = await this.readPhotoSyncToken();
+            const data = await loadPhotoData({
+                photoApiBase: this.settings.photoApiBase,
+                manifestFallbackUrl: this.settings.photoManifestFallbackUrl,
+                cache: this.cache,
+                manifestCachePath: this.settings.photoManifestCachePath,
+                ratingsCachePath: this.settings.photoRatingsCachePath,
+                http: this.httpGet,
+                local: this.localText,
+                timeoutMs: this.settings.requestTimeoutMs,
+                syncToken: token
+            });
+            this.photoData = data;
+            this.photoFallbackUsed = data.usedFallback;
+            this.photoError = [data.warning, this.photoTokenNotice].filter(Boolean).join('；');
+            this.bumpVersion();
+        } catch (error) {
+            this.photoError = error instanceof Error ? error.message : String(error);
+        }
+    }
+
+    async reloadCards(): Promise<string> {
+        await this.loadCards();
+        return this.cardsSnapshot
+            ? `公开卡片 ${this.cardsSnapshot.items.length} 条${this.cardsError ? `（${this.cardsError}）` : ''}`
+            : `卡片索引不可用：${this.cardsError}`;
+    }
+
+    async reloadPhotos(): Promise<string> {
+        await this.loadPhotos();
+        if (!this.photoData) return `照片清单不可用：${this.photoError}`;
+        const origin = this.photoFallbackUsed ? '（免令牌公开快照）' : '';
+        return `公开照片 ${this.photoData.manifest.photos.length} 张${origin}${this.photoError ? `（${this.photoError}）` : ''}`;
+    }
+
+    private bumpVersion(): void {
+        this.dataVersion += 1;
+        this.refreshLivePreviews();
+        for (const render of [...this.readingRenderers]) render();
+    }
+
+    private refreshLivePreviews(): void {
+        this.app.workspace.iterateAllLeaves((leaf) => {
+            const view = leaf.view;
+            if (!(view instanceof MarkdownView)) return;
+            const cm = (view.editor as unknown as { cm?: { dispatch: (spec: unknown) => void } }).cm;
+            cm?.dispatch({});
+        });
+    }
+}
