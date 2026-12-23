@@ -6,6 +6,8 @@ export interface ValueInputOptions {
     /** 候选值（高频在前）；每次打开建议列表时调用，便于跟着联动数据变化 */
     suggestions: () => string[];
     maxSuggestions?: number;
+    /** 在输入框下方展示几个高频候选快捷按钮（0 表示不展示） */
+    quickAdd?: number;
     /** 是否过滤内部标记等无效值 */
     validate?: (value: string) => boolean;
 }
@@ -15,6 +17,7 @@ export class ValueInput {
     private readonly chipsEl: HTMLElement;
     private readonly inputEl: HTMLInputElement;
     private readonly listEl: HTMLElement;
+    private readonly quickEl: HTMLElement | null;
     private readonly values: string[] = [];
     private readonly options: ValueInputOptions;
     private highlight = -1;
@@ -31,6 +34,12 @@ export class ValueInput {
         this.listEl = el('div', 'abp-suggest-list');
         this.listEl.style.display = 'none';
         this.el.appendChild(this.listEl);
+        const quickCount = Math.max(0, options.quickAdd ?? 0);
+        this.quickEl = quickCount > 0 ? el('div', 'abp-quick-add') : null;
+        if (this.quickEl) {
+            this.quickEl.setAttribute('data-quick-count', String(quickCount));
+            this.el.appendChild(this.quickEl);
+        }
 
         this.inputEl.addEventListener('input', () => this.refreshSuggestions());
         this.inputEl.addEventListener('focus', () => this.refreshSuggestions());
@@ -82,6 +91,35 @@ export class ValueInput {
             });
             chip.appendChild(remove);
             this.chipsEl.appendChild(chip);
+        }
+        this.renderQuickAdd();
+    }
+
+    /** 高频候选快捷按钮：点一下就加入，不用敲字；已选中的不重复展示。 */
+    private renderQuickAdd(): void {
+        if (!this.quickEl) return;
+        while (this.quickEl.firstChild) this.quickEl.removeChild(this.quickEl.firstChild);
+        const limit = Number(this.quickEl.getAttribute('data-quick-count') || '0');
+        const selected = new Set(this.values.map((value) => value.toLowerCase()));
+        const candidates = this.options
+            .suggestions()
+            .filter((value) => value && !selected.has(value.toLowerCase()))
+            .filter((value) => !this.options.validate || this.options.validate(value))
+            .slice(0, Math.max(0, limit));
+        if (!candidates.length) {
+            this.quickEl.style.display = 'none';
+            return;
+        }
+        this.quickEl.style.display = '';
+        for (const value of candidates) {
+            const node = el('button', 'abp-chip abp-quick-chip', `+ ${value}`);
+            node.type = 'button';
+            node.title = `添加 ${value}`;
+            node.addEventListener('click', (event) => {
+                event.preventDefault();
+                this.commit(value);
+            });
+            this.quickEl.appendChild(node);
         }
     }
 

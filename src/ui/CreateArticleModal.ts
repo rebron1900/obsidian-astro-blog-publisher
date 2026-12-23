@@ -20,6 +20,7 @@ export class CreateArticleModal extends Modal {
     private albumsInput!: ValueInput;
     private fullwidthSelect!: HTMLSelectElement;
     private slugPreview!: HTMLElement;
+    private slugDir!: HTMLElement;
     private metaHint!: HTMLElement;
     private messageEl!: HTMLElement;
 
@@ -31,18 +32,30 @@ export class CreateArticleModal extends Modal {
     }
 
     onOpen(): void {
-        this.modalEl.addClass('abp-modal');
+        this.modalEl.addClass('abp-modal', 'abp-modal-form');
+        this.titleEl.addClass('abp-form-title');
         this.titleEl.setText('新建博客文章');
         clear(this.contentEl);
-        this.titleInput = input('文章标题（可中文）', '');
-        this.contentEl.appendChild(label('标题', this.titleInput));
+        const body = el('div', 'abp-form-body');
+        this.contentEl.appendChild(body);
 
+        this.titleInput = input('文章标题（可中文）', '');
+        body.appendChild(label('标题', this.titleInput));
+
+        // slug 预览直接给出完整落库路径，避免只知道文件名不知道进哪个目录
         this.slugPreview = el('code', 'abp-slug-preview', '');
+        this.slugDir = el('span', 'abp-slug-dir', `55-Blog/${beijingParts(new Date()).date.slice(0, 4)}/`);
         const slugRow = el('div', 'abp-slug-row');
         slugRow.appendChild(el('span', 'abp-field-label', 'slug'));
-        slugRow.appendChild(this.slugPreview);
-        this.contentEl.appendChild(slugRow);
+        const slugPath = el('span', 'abp-slug-path');
+        slugPath.appendChild(this.slugDir);
+        slugPath.appendChild(this.slugPreview);
+        slugPath.appendChild(el('span', 'abp-slug-ext', '.md'));
+        slugRow.appendChild(slugPath);
+        body.appendChild(slugRow);
 
+        // status 与 fullwidth 并排，少占一屏
+        const grid = el('div', 'abp-form-grid');
         this.statusSelect = select(
             [
                 { value: 'draft', label: 'draft（草稿）' },
@@ -50,29 +63,7 @@ export class CreateArticleModal extends Modal {
             ],
             'draft'
         );
-        this.contentEl.appendChild(label('status', this.statusSelect));
-
-        // 三个多值字段共用 Vault 已有 frontmatter 的高频候选；输入即筛，不再一次摊开全部
-        const emptyMeta = () => this.plugin.getBlogMeta();
-        this.tagsInput = new ValueInput({
-            placeholder: '输入筛选标签，回车添加（可自由输入新标签）',
-            suggestions: () => emptyMeta().tags
-        });
-        this.contentEl.appendChild(label('tags', this.tagsInput.el));
-        this.placesInput = new ValueInput({
-            placeholder: '输入筛选地点，回车添加',
-            suggestions: () => emptyMeta().places
-        });
-        this.contentEl.appendChild(label('places', this.placesInput.el));
-        this.albumsInput = new ValueInput({
-            placeholder: '输入筛选相册 slug，回车添加',
-            suggestions: () => emptyMeta().albums
-        });
-        this.contentEl.appendChild(label('albums', this.albumsInput.el));
-
-        this.metaHint = el('p', 'abp-hint', '正在读取 55-Blog 里已有的标签 / 地点 / 相册…');
-        this.contentEl.appendChild(this.metaHint);
-
+        grid.appendChild(label('发布状态', this.statusSelect));
         this.fullwidthSelect = select(
             [
                 { value: 'false', label: '普通宽度' },
@@ -80,14 +71,43 @@ export class CreateArticleModal extends Modal {
             ],
             'false'
         );
-        this.contentEl.appendChild(label('fullwidth', this.fullwidthSelect));
+        grid.appendChild(label('版式宽度', this.fullwidthSelect));
+        body.appendChild(grid);
+
+        // 三个多值字段共用 Vault 已有 frontmatter 的高频候选；输入即筛，另给 4 个快捷添加
+        const emptyMeta = () => this.plugin.getBlogMeta();
+        this.tagsInput = new ValueInput({
+            placeholder: '输入筛选标签，回车添加（可自由输入新标签）',
+            suggestions: () => emptyMeta().tags,
+            quickAdd: 4
+        });
+        body.appendChild(label('标签 tags', this.tagsInput.el));
+        this.placesInput = new ValueInput({
+            placeholder: '输入筛选地点，回车添加',
+            suggestions: () => emptyMeta().places,
+            quickAdd: 3
+        });
+        body.appendChild(label('地点 places', this.placesInput.el));
+        this.albumsInput = new ValueInput({
+            placeholder: '输入筛选相册 slug，回车添加',
+            suggestions: () => emptyMeta().albums,
+            quickAdd: 3
+        });
+        body.appendChild(label('关联相册 albums', this.albumsInput.el));
+
+        this.metaHint = el('p', 'abp-hint', '正在读取 55-Blog 里已有的标签 / 地点 / 相册…');
+        body.appendChild(this.metaHint);
 
         this.messageEl = el('p', 'abp-warning');
-        this.contentEl.appendChild(this.messageEl);
-        const actions = el('div', 'abp-modal-actions');
-        actions.appendChild(button('创建并打开', () => void this.create(), 'abp-btn abp-btn-primary'));
+        body.appendChild(this.messageEl);
+
+        const footer = el('div', 'abp-modal-actions abp-form-footer');
+        footer.appendChild(el('span', 'abp-form-footer-hint', '生成 Frontmatter 后自动打开编辑'));
+        const actions = el('div', 'abp-form-footer-actions');
         actions.appendChild(button('取消', () => this.close(), 'abp-btn'));
-        this.contentEl.appendChild(actions);
+        actions.appendChild(button('创建并打开', () => void this.create(), 'abp-btn abp-btn-primary'));
+        footer.appendChild(actions);
+        this.contentEl.appendChild(footer);
 
         const updateSlug = () => {
             this.slugPreview.setText(slugifyTitle(this.titleInput.value.trim() || '未命名文章'));

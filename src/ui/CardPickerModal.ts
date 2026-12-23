@@ -2,9 +2,10 @@ import { Modal, Notice, type App } from 'obsidian';
 import { cardKindLabel, cardPickerFacets, filterCardsAdvanced, paginateCards, sortCards, type CardPickerFacets } from '../cards';
 import { debounce } from '../debounce';
 import { serializeCard } from '../shortcodes';
-import { CARD_KINDS, type CardKind } from '../types';
+import { CARD_KINDS, type CardKind, type PickerCard } from '../types';
 import type AstroBlogPublisherPlugin from '../main';
 import { button, clear, el, image, input, select } from './dom';
+import { nextIndex } from './ui-logic';
 
 export class CardPickerModal extends Modal {
     private kind: CardKind | 'all' = 'all';
@@ -12,6 +13,8 @@ export class CardPickerModal extends Modal {
     private year = '';
     private tag = '';
     private page = 1;
+    private activeIndex = -1;
+    private pageItems: PickerCard[] = [];
     private statusEl!: HTMLElement;
     private listEl!: HTMLElement;
     private pagerEl!: HTMLElement;
@@ -32,7 +35,7 @@ export class CardPickerModal extends Modal {
     }
 
     onOpen(): void {
-        this.modalEl.addClass('abp-modal');
+        this.modalEl.addClass('abp-modal', 'abp-modal-cards');
         this.titleEl.setText('插入公开时间线卡片');
         const root = this.contentEl;
         clear(root);
@@ -48,25 +51,29 @@ export class CardPickerModal extends Modal {
         }, 'abp-btn abp-btn-ghost'));
         root.appendChild(head);
 
+        // 单行工具条：搜索 + 年份 + 标签 + 清空，省掉三层工具栏
+        const toolbar = el('div', 'abp-card-toolbar');
         this.search = input('搜索标题、摘要、标签…', this.query);
         this.search.addEventListener('input', () => {
             this.query = this.search.value;
             this.scheduleRender();
         });
-        const searchWrap = el('div', 'abp-search');
+        const searchWrap = el('div', 'abp-search abp-search-inline');
         searchWrap.appendChild(this.search);
-        root.appendChild(searchWrap);
-
+        toolbar.appendChild(searchWrap);
         this.filterEl = el('div', 'abp-card-filters');
-        root.appendChild(this.filterEl);
+        toolbar.appendChild(this.filterEl);
+        root.appendChild(toolbar);
+        root.appendChild(el('p', 'abp-keyboard-hint', '支持 ↑ / ↓ 选择、Enter 直接插入'));
 
         this.kindRow = el('div', 'abp-kind-row');
         root.appendChild(this.kindRow);
         this.listEl = el('div', 'abp-card-list');
         root.appendChild(this.listEl);
-        this.pagerEl = el('div', 'abp-pager');
+        this.pagerEl = el('div', 'abp-pager abp-pager-sticky');
         root.appendChild(this.pagerEl);
 
+        this.modalEl.addEventListener('keydown', (event) => this.onKeyDown(event));
         this.renderAll();
         void this.plugin.ensureCardsLoaded().then(() => this.renderAll());
     }
@@ -113,15 +120,13 @@ export class CardPickerModal extends Modal {
             this.year
         );
         yearNode.disabled = this.facets.years.length === 0;
+        yearNode.setAttribute('aria-label', '年份');
         yearNode.addEventListener('change', () => {
             this.year = yearNode.value;
             this.page = 1;
             this.renderAll();
         });
-        const yearWrap = el('label', 'abp-field abp-card-filter');
-        yearWrap.appendChild(el('span', 'abp-field-label', '年份'));
-        yearWrap.appendChild(yearNode);
-        this.filterEl.appendChild(yearWrap);
+        this.filterEl.appendChild(yearNode);
 
         const tagOptions = this.facets.tags
             .slice(0, 60)
@@ -133,18 +138,16 @@ export class CardPickerModal extends Modal {
         }
         const tagNode = select([{ value: '', label: '全部标签' }, ...tagOptions], this.tag);
         tagNode.disabled = this.facets.tags.length === 0;
+        tagNode.setAttribute('aria-label', '高频标签');
         tagNode.addEventListener('change', () => {
             this.tag = tagNode.value;
             this.page = 1;
             this.renderAll();
         });
-        const tagWrap = el('label', 'abp-field abp-card-filter');
-        tagWrap.appendChild(el('span', 'abp-field-label', '高频标签'));
-        tagWrap.appendChild(tagNode);
-        this.filterEl.appendChild(tagWrap);
+        this.filterEl.appendChild(tagNode);
 
         const hasFilter = Boolean(this.year || this.tag || this.query || this.kind !== 'all');
-        const reset = button('清空筛选', () => {
+        const reset = button('清空', () => {
             this.kind = 'all';
             this.year = '';
             this.tag = '';
@@ -161,6 +164,9 @@ export class CardPickerModal extends Modal {
         const all = sortCards(filterCardsAdvanced(this.plugin.getCards(), this.currentFilter()));
         const page = paginateCards(all, this.page, this.plugin.settings.cardsPageSize);
         this.page = page.page;
+        this.pageItems = page.items;
+        this.activeIndex = page.items.length ? Math.min(this.activeIndex, page.items.length - 1) : -1;
+        if (this.activeIndex < 0 && page.items.length) this.activeIndex = 0;
         clear(this.listEl);
         clear(this.pagerEl);
         const parts = [`${page.total} 条公开卡片`];
@@ -170,11 +176,13 @@ export class CardPickerModal extends Modal {
         this.statusEl.setText(parts.join(' · '));
         if (!all.length) {
             this.listEl.appendChild(el('p', 'abp-empty', this.plugin.getCards().length ? '没有匹配的卡片' : '卡片索引为空或尚未加载'));
+            this.activeIndex = -1;
             return;
         }
-        for (const item of page.items) {
-            const row = el('button', 'abp-card-row');
+        page.items.forEach((item, index) => {
+            const row = el('button', `abp-card-row${index === this.activeIndex ? ' is-active' : ''}`);
             row.type = 'button';
+            row.dataset.index = String(index);
             row.appendChild(image(item.thumb, item.title, 'abp-card-thumb'));
             const body = el('span', 'abp-card-row-body');
             const head = el('span', 'abp-card-row-head');
@@ -187,13 +195,10 @@ export class CardPickerModal extends Modal {
             body.appendChild(meta);
             body.appendChild(el('span', 'abp-card-row-snippet', item.snippet || '无摘要'));
             row.appendChild(body);
-            row.addEventListener('click', () => {
-                const text = serializeCard({ kind: item.kind, id: item.id, fallback: item.snippet ? item.snippet.slice(0, 80) : undefined });
-                this.plugin.insertText(text);
-                this.close();
-            });
+            row.appendChild(el('span', 'abp-card-insert-cue', '插入 ↵'));
+            row.addEventListener('click', () => this.insertCard(item));
             this.listEl.appendChild(row);
-        }
+        });
         if (page.pages > 1) {
             const prev = button('‹ 上一页', () => {
                 this.page = Math.max(1, page.page - 1);
@@ -209,5 +214,40 @@ export class CardPickerModal extends Modal {
             this.pagerEl.appendChild(el('span', 'abp-pager-text', `${page.page} / ${page.pages}`));
             this.pagerEl.appendChild(next);
         }
+    }
+
+    private insertCard(item: PickerCard): void {
+        const text = serializeCard({ kind: item.kind, id: item.id, fallback: item.snippet ? item.snippet.slice(0, 80) : undefined });
+        this.plugin.insertText(text);
+        this.close();
+    }
+
+    /** 键盘选择：↑/↓ 移动高亮并滚动可见，Enter 插入；输入法组字期间一律不触发。 */
+    private onKeyDown(event: KeyboardEvent): void {
+        if (event.isComposing) return;
+        const target = event.target as HTMLElement | null;
+        // 焦点在下拉/多行输入时不抢方向键与 Enter
+        const tag = target?.tagName;
+        if (tag === 'SELECT' || tag === 'TEXTAREA') return;
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            if (!this.pageItems.length) return;
+            event.preventDefault();
+            this.setActive(nextIndex(this.activeIndex, event.key === 'ArrowDown' ? 1 : -1, this.pageItems.length));
+            return;
+        }
+        if (event.key === 'Enter') {
+            // 焦点直接落在某行按钮上时交给原生 click，避免插入两次
+            if (target && target.classList.contains('abp-card-row')) return;
+            if (this.activeIndex < 0 || !this.pageItems[this.activeIndex]) return;
+            event.preventDefault();
+            this.insertCard(this.pageItems[this.activeIndex]);
+        }
+    }
+
+    private setActive(index: number): void {
+        this.activeIndex = index;
+        const rows = [...this.listEl.querySelectorAll<HTMLElement>('.abp-card-row')];
+        rows.forEach((row, rowIndex) => row.classList.toggle('is-active', rowIndex === index));
+        rows[index]?.scrollIntoView?.({ block: 'nearest' });
     }
 }

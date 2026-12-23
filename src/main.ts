@@ -18,6 +18,7 @@ import { CardPickerModal } from './ui/CardPickerModal';
 import { CreateArticleModal } from './ui/CreateArticleModal';
 import { PhotosPickerModal } from './ui/PhotosPickerModal';
 import { AstroBlogSettingTab } from './ui/SettingsTab';
+import type { DataSourceKind, DataStatusInput } from './ui/ui-logic';
 
 /** 桌面版文件缓存：Vault 相对路径 / 绝对路径 / ~ 均可；写入使用同目录临时文件再 rename。 */
 class DesktopTextCache implements TextCache {
@@ -53,6 +54,13 @@ export default class AstroBlogPublisherPlugin extends Plugin {
     private photoTokenNotice = '';
     private photoFallbackUsed = false;
     private cardsError = '';
+    /** 最近一次卡片索引的数据来源与时间，只用于设置页状态卡展示 */
+    private cardsSource: DataSourceKind = '';
+    private cardsStale = false;
+    private cardsLoadedAt = 0;
+    private photoSource: DataSourceKind = '';
+    private photoStale = false;
+    private photosLoadedAt = 0;
     private dataVersion = 0;
     private readingRenderers = new Set<() => void>();
     private cache!: TextCache;
@@ -252,6 +260,30 @@ export default class AstroBlogPublisherPlugin extends Plugin {
         return this.photoError;
     }
 
+    /** 设置页状态卡用的只读快照（不触发任何网络或磁盘读写）。 */
+    getCardsStatus(): DataStatusInput {
+        return {
+            count: this.cardsSnapshot?.items.length ?? 0,
+            source: this.cardsSource,
+            stale: this.cardsStale,
+            loadedAt: this.cardsLoadedAt,
+            error: this.cardsError
+        };
+    }
+
+    getPhotoStatus(): DataStatusInput {
+        return {
+            count: this.photoData?.manifest.photos.length ?? 0,
+            albums: this.photoData?.manifest.albums.length ?? 0,
+            source: this.photoSource,
+            stale: this.photoStale,
+            loadedAt: this.photosLoadedAt,
+            error: this.photoError,
+            fallbackUsed: this.photoFallbackUsed,
+            ratingsAvailable: this.photoData?.ratingsAvailable
+        };
+    }
+
     /** 已缓存的 55-Blog frontmatter 候选（标签/地点/相册），供弹窗建议使用。 */
     getBlogMeta(): BlogMetaCounts {
         return this.blogMeta;
@@ -333,6 +365,9 @@ export default class AstroBlogPublisherPlugin extends Plugin {
                 parse: (raw) => normalizeCardsIndex(raw),
                 timeoutMs: this.settings.requestTimeoutMs
             });
+            this.cardsSource = result.source;
+            this.cardsStale = result.stale;
+            this.cardsLoadedAt = Date.now();
             if (result.data) {
                 this.cardsSnapshot = result.data;
                 this.cardsError = result.error || '';
@@ -342,6 +377,9 @@ export default class AstroBlogPublisherPlugin extends Plugin {
             }
         } catch (error) {
             this.cardsError = error instanceof Error ? error.message : String(error);
+            this.cardsSource = 'none';
+            this.cardsStale = false;
+            this.cardsLoadedAt = Date.now();
         }
     }
 
@@ -362,6 +400,9 @@ export default class AstroBlogPublisherPlugin extends Plugin {
             });
             this.photoData = data;
             this.photoFallbackUsed = data.usedFallback;
+            this.photoSource = data.source as DataSourceKind;
+            this.photoStale = data.stale;
+            this.photosLoadedAt = Date.now();
             this.photoError = [data.warning, this.photoTokenNotice].filter(Boolean).join('；');
             this.bumpVersion();
         } catch (error) {

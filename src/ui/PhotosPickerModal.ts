@@ -6,8 +6,11 @@ import { serializePhotos } from '../shortcodes';
 import type { PhotoFilters, PhotoItem, PhotosBlockParams } from '../types';
 import type AstroBlogPublisherPlugin from '../main';
 import { button, clear, el, image, input, label, select } from './dom';
+import { photoFilterChips } from './ui-logic';
 
 const TOP_TAGS = 20;
+
+type FacetKey = 'album' | 'year' | 'camera' | 'lens' | 'focal' | 'rating';
 
 export class PhotosPickerModal extends Modal {
     private filters: PhotoFilters = defaultPhotoFilters();
@@ -18,13 +21,18 @@ export class PhotosPickerModal extends Modal {
     private tagsExpanded = false;
     private statusEl!: HTMLElement;
     private bodyEl!: HTMLElement;
+    private chipsEl!: HTMLElement;
     private resultsEl!: HTMLElement;
     private footerEl!: HTMLElement;
     private searchInput!: HTMLInputElement;
     private tagRow!: HTMLElement;
     private tagSearch!: HTMLInputElement;
     private tagToggle!: HTMLButtonElement;
-    private facetSelects: Partial<Record<'album' | 'year' | 'camera' | 'lens' | 'focal' | 'rating', HTMLSelectElement>> = {};
+    private sortSelect!: HTMLSelectElement;
+    private tagModeSelect!: HTMLSelectElement;
+    private clearBtn!: HTMLButtonElement;
+    private lockBtn!: HTMLButtonElement;
+    private facetSelects: Partial<Record<FacetKey, HTMLSelectElement>> = {};
     private facets: LinkedPhotoFacets = { albums: [], years: [], cameras: [], lenses: [], focals: [], ratings: [], tags: [] };
     private readonly scheduleRender = debounce(() => this.renderResults(), 150);
 
@@ -37,7 +45,7 @@ export class PhotosPickerModal extends Modal {
     }
 
     onOpen(): void {
-        this.modalEl.addClass('abp-modal abp-modal-wide');
+        this.modalEl.addClass('abp-modal abp-modal-wide', 'abp-modal-photos');
         this.titleEl.setText('插入公开照片 / 动态相册');
         clear(this.contentEl);
         const head = el('div', 'abp-modal-head');
@@ -70,9 +78,13 @@ export class PhotosPickerModal extends Modal {
         clear(this.bodyEl);
         const filters = el('div', 'abp-photos-filters');
         this.buildFilters(filters);
+        const right = el('div', 'abp-photos-right');
+        this.chipsEl = el('div', 'abp-filter-chips');
         this.resultsEl = el('div', 'abp-photos-results');
+        right.appendChild(this.chipsEl);
+        right.appendChild(this.resultsEl);
         this.bodyEl.appendChild(filters);
-        this.bodyEl.appendChild(this.resultsEl);
+        this.bodyEl.appendChild(right);
         this.buildFooter();
         this.refreshFacets();
         this.renderResults();
@@ -92,17 +104,18 @@ export class PhotosPickerModal extends Modal {
         this.tagsExpanded = false;
         if (this.searchInput) this.searchInput.value = '';
         if (this.tagSearch) this.tagSearch.value = '';
-        const tagModeSelect = this.contentEl.querySelector<HTMLSelectElement>('[data-filter="tagMode"]');
-        if (tagModeSelect) tagModeSelect.value = 'or';
-        const sortSelect = this.contentEl.querySelector<HTMLSelectElement>('[data-filter="sort"]');
-        if (sortSelect) sortSelect.value = 'newest';
         this.sortOrder = 'newest';
+        if (this.sortSelect) this.sortSelect.value = 'newest';
+        if (this.tagModeSelect) this.tagModeSelect.value = 'or';
+        const limitInput = this.contentEl.querySelector<HTMLInputElement>('[data-filter="limit"]');
+        if (limitInput) limitInput.value = String(this.limit);
         this.applyFilterChange();
     }
 
     private buildFilters(container: HTMLElement): void {
         const head = el('div', 'abp-filters-head');
-        head.appendChild(button('重置筛选', () => this.resetFilters(), 'abp-btn abp-btn-ghost'));
+        head.appendChild(el('span', 'abp-filters-title', '筛选'));
+        head.appendChild(button('重置', () => this.resetFilters(), 'abp-btn abp-btn-ghost'));
         container.appendChild(head);
 
         this.searchInput = input('搜索标题/描述/城市/相机/镜头/相册/标签…', this.filters.search);
@@ -112,54 +125,53 @@ export class PhotosPickerModal extends Modal {
         });
         container.appendChild(label('搜索', this.searchInput));
 
-        const addSelect = (key: 'album' | 'year' | 'camera' | 'lens' | 'focal' | 'rating', labelText: string, allLabel: string) => {
+        const addSelect = (key: FacetKey, labelText: string, allLabel: string): HTMLSelectElement => {
             const node = select([{ value: '', label: allLabel }], this.filters[key]);
             node.addEventListener('change', () => {
                 this.filters[key] = node.value;
                 this.applyFilterChange();
             });
             this.facetSelects[key] = node;
-            container.appendChild(label(labelText, node));
             return node;
         };
-        addSelect('album', '相册', '全部相册');
-        addSelect('year', '年份', '全部年份');
-        addSelect('camera', '相机', '全部相机');
-        addSelect('lens', '镜头', '全部镜头');
-        addSelect('focal', '焦段', '全部焦段');
-        addSelect('rating', '评分', '全部评分');
 
-        const tagMode = select(
-            [
-                { value: 'or', label: '任一标签（OR）' },
-                { value: 'and', label: '全部标签（AND）' }
-            ],
-            this.filters.tagMode
-        );
-        tagMode.dataset.filter = 'tagMode';
-        tagMode.addEventListener('change', () => {
-            this.filters.tagMode = tagMode.value === 'and' ? 'and' : 'or';
-            this.applyFilterChange();
-        });
-        container.appendChild(label('标签匹配', tagMode));
+        // 基础
+        const basics = this.group(container, '基础');
+        const basicsGrid = el('div', 'abp-filter-grid');
+        basicsGrid.appendChild(label('相册', addSelect('album', '相册', '全部相册')));
+        basicsGrid.appendChild(label('年份', addSelect('year', '年份', '全部年份')));
+        basics.appendChild(basicsGrid);
 
-        const sort = select(
+        // 器材参数
+        const gear = this.group(container, '器材参数');
+        const gearGrid = el('div', 'abp-filter-grid');
+        gearGrid.appendChild(label('相机', addSelect('camera', '相机', '全部相机')));
+        gearGrid.appendChild(label('镜头', addSelect('lens', '镜头', '全部镜头')));
+        gearGrid.appendChild(label('焦段', addSelect('focal', '焦段', '全部焦段')));
+        gearGrid.appendChild(label('评分', addSelect('rating', '评分', '全部评分')));
+        gear.appendChild(gearGrid);
+
+        // 输出
+        const output = this.group(container, '输出');
+        const outputGrid = el('div', 'abp-filter-grid');
+        this.sortOrder = this.sortOrder === 'oldest' ? 'oldest' : 'newest';
+        this.sortSelect = select(
             [
                 { value: 'newest', label: '最新优先' },
                 { value: 'oldest', label: '最早优先' }
             ],
             this.sortOrder
         );
-        sort.dataset.filter = 'sort';
-        sort.addEventListener('change', () => {
-            this.sortOrder = sort.value === 'oldest' ? 'oldest' : 'newest';
+        this.sortSelect.dataset.filter = 'sort';
+        this.sortSelect.addEventListener('change', () => {
+            this.sortOrder = this.sortSelect.value === 'oldest' ? 'oldest' : 'newest';
             this.renderResults();
         });
-        container.appendChild(label('排序', sort));
-
+        outputGrid.appendChild(label('排序', this.sortSelect));
         const limit = input('1–500', String(this.limit), 'number');
         limit.min = '1';
         limit.max = '500';
+        limit.dataset.filter = 'limit';
         limit.addEventListener('input', () => {
             const value = Number(limit.value);
             if (Number.isInteger(value) && value > 0 && value <= 500) {
@@ -167,12 +179,24 @@ export class PhotosPickerModal extends Modal {
                 this.scheduleRender();
             }
         });
-        container.appendChild(label('预览/动态 limit', limit));
+        outputGrid.appendChild(label('预览 limit', limit));
+        output.appendChild(outputGrid);
+        this.tagModeSelect = select(
+            [
+                { value: 'or', label: '任一标签（OR）' },
+                { value: 'and', label: '全部标签（AND）' }
+            ],
+            this.filters.tagMode
+        );
+        this.tagModeSelect.dataset.filter = 'tagMode';
+        this.tagModeSelect.addEventListener('change', () => {
+            this.filters.tagMode = this.tagModeSelect.value === 'and' ? 'and' : 'or';
+            this.applyFilterChange();
+        });
+        output.appendChild(label('标签匹配', this.tagModeSelect));
 
-        const tagSection = el('div', 'abp-field abp-tag-field');
-        const tagHead = el('span', 'abp-field-label');
-        tagHead.setText('标签（可多选，随其它筛选联动）');
-        tagSection.appendChild(tagHead);
+        // 标签
+        const tags = this.group(container, '标签');
         const tagTools = el('div', 'abp-tag-tools');
         this.tagSearch = input('搜索标签…', this.tagQuery);
         this.tagSearch.addEventListener('input', () => {
@@ -186,13 +210,19 @@ export class PhotosPickerModal extends Modal {
             this.renderTags();
         }, 'abp-btn abp-btn-ghost');
         tagTools.appendChild(this.tagToggle);
-        tagSection.appendChild(tagTools);
+        tags.appendChild(tagTools);
         this.tagRow = el('div', 'abp-tag-row');
-        tagSection.appendChild(this.tagRow);
-        container.appendChild(tagSection);
+        tags.appendChild(this.tagRow);
     }
 
-    private updateSelect(key: 'album' | 'year' | 'camera' | 'lens' | 'focal' | 'rating', allLabel: string, options: CountedOption[]): void {
+    private group(container: HTMLElement, title: string): HTMLElement {
+        const group = el('section', 'abp-filter-group');
+        group.appendChild(el('div', 'abp-filter-group-title', title));
+        container.appendChild(group);
+        return group;
+    }
+
+    private updateSelect(key: FacetKey, allLabel: string, options: CountedOption[]): void {
         const node = this.facetSelects[key];
         if (!node) return;
         const current = this.filters[key];
@@ -274,12 +304,71 @@ export class PhotosPickerModal extends Modal {
         }
     }
 
+    /** 顶部已选条件 Chip：一眼看到当前生效的筛选，单项可 × 移除。 */
+    private renderFilterChips(): void {
+        if (!this.chipsEl) return;
+        clear(this.chipsEl);
+        const chips = photoFilterChips(this.filters, this.sortOrder);
+        if (!chips.length) {
+            this.chipsEl.appendChild(el('span', 'abp-empty-inline', '未设置筛选条件：按最新优先输出 limit 张'));
+            return;
+        }
+        this.chipsEl.appendChild(el('span', 'abp-filter-chips-title', '筛选条件'));
+        for (const chip of chips) {
+            const node = button(`${chip.label} ×`, () => this.removeFilter(chip.key), 'abp-chip abp-chip-filter');
+            node.title = `移除 ${chip.label}`;
+            node.dataset.filterKey = chip.key;
+            this.chipsEl.appendChild(node);
+        }
+    }
+
+    private removeFilter(key: string): void {
+        if (key === 'search') {
+            this.filters.search = '';
+            if (this.searchInput) this.searchInput.value = '';
+        } else if (key === 'sort') {
+            this.sortOrder = 'newest';
+            if (this.sortSelect) this.sortSelect.value = 'newest';
+        } else if (key === 'tagMode') {
+            this.filters.tagMode = 'or';
+            if (this.tagModeSelect) this.tagModeSelect.value = 'or';
+        } else if (key.startsWith('tag:')) {
+            const name = key.slice(4).toLowerCase();
+            this.filters.tags = this.filters.tags.filter((tag) => tag.toLowerCase() !== name);
+            if (this.filters.tags.length < 2) this.filters.tagMode = 'or';
+        } else if (key === 'album' || key === 'year' || key === 'camera' || key === 'lens' || key === 'focal' || key === 'rating') {
+            this.filters[key] = '';
+        }
+        this.applyFilterChange();
+    }
+
     private buildFooter(): void {
         clear(this.footerEl);
         const info = el('span', 'abp-status');
         info.setAttribute('data-photos-info', 'true');
         this.footerEl.appendChild(info);
-        this.footerEl.appendChild(
+        const actions = el('div', 'abp-photos-footer-actions');
+        this.clearBtn = button('清空已选', () => {
+            this.selected.clear();
+            this.renderResults();
+        }, 'abp-btn abp-btn-ghost');
+        this.clearBtn.setAttribute('data-clear-button', 'true');
+        this.clearBtn.disabled = true;
+        actions.appendChild(this.clearBtn);
+        this.lockBtn = button('锁定选中 (0)', () => {
+            const ids = this.selectedPublicIds();
+            if (!ids.length) return;
+            try {
+                this.plugin.insertText(serializePhotos({}, ids));
+                this.close();
+            } catch (error) {
+                new Notice(`插入失败：${error instanceof Error ? error.message : String(error)}`);
+            }
+        }, 'abp-btn');
+        this.lockBtn.setAttribute('data-lock-button', 'true');
+        this.lockBtn.disabled = true;
+        actions.appendChild(this.lockBtn);
+        actions.appendChild(
             button('插入动态相册', () => {
                 const params = this.currentParams();
                 try {
@@ -290,18 +379,7 @@ export class PhotosPickerModal extends Modal {
                 }
             }, 'abp-btn abp-btn-primary')
         );
-        const lockBtn = button('锁定当前选中', () => {
-            const ids = this.selectedPublicIds();
-            if (!ids.length) return;
-            try {
-                this.plugin.insertText(serializePhotos({}, ids));
-                this.close();
-            } catch (error) {
-                new Notice(`插入失败：${error instanceof Error ? error.message : String(error)}`);
-            }
-        }, 'abp-btn');
-        lockBtn.setAttribute('data-lock-button', 'true');
-        this.footerEl.appendChild(lockBtn);
+        this.footerEl.appendChild(actions);
     }
 
     private selectedPublicIds(): string[] {
@@ -329,10 +407,17 @@ export class PhotosPickerModal extends Modal {
         const all = data?.manifest.photos || [];
         const matched = sortPhotos(filterPhotos(all, this.filters, data?.ratings || {}), this.sortOrder);
         const preview = matched.slice(0, Math.min(this.limit, 500));
+        const selectedCount = this.selectedPublicIds().length;
+        this.renderFilterChips();
         const info = this.footerEl.querySelector<HTMLElement>('[data-photos-info]');
-        if (info) info.textContent = `匹配 ${matched.length} 张 · 显示 ${preview.length} 张 · 已选 ${this.selectedPublicIds().length} 张${data && !data.ratingsAvailable ? ' · 评分暂不可用' : ''}`;
-        const lockBtn = this.footerEl.querySelector<HTMLButtonElement>('[data-lock-button]');
-        if (lockBtn) lockBtn.disabled = this.selectedPublicIds().length === 0;
+        if (info) {
+            info.textContent = `匹配 ${matched.length} 张 · 显示 ${preview.length} 张 · 已选 ${selectedCount} 张${data && !data.ratingsAvailable ? ' · 评分暂不可用' : ''}`;
+        }
+        if (this.clearBtn) this.clearBtn.disabled = selectedCount === 0;
+        if (this.lockBtn) {
+            this.lockBtn.disabled = selectedCount === 0;
+            this.lockBtn.setText(`锁定选中 (${selectedCount})`);
+        }
         this.statusEl.textContent = (
             data
                 ? `公开照片 ${all.length} 张 · ${data.manifest.albums.length} 个相册 · 当前条件 ${countMatchingPhotos(all, this.filters, data.ratings)} 张${data.warning ? ` · ${data.warning}` : ''}`
@@ -358,6 +443,7 @@ export class PhotosPickerModal extends Modal {
         const card = el('button', `abp-photo-card${this.selected.has(photo.id) ? ' is-selected' : ''}`);
         card.type = 'button';
         card.appendChild(image(photo.thumbUrl, photo.title || '照片', 'abp-photo-img'));
+        card.appendChild(el('span', 'abp-photo-check', '✓'));
         const meta = el('span', 'abp-photo-meta');
         meta.appendChild(el('strong', 'abp-photo-title', photo.title || '(无标题)'));
         meta.appendChild(el('span', 'abp-photo-sub', [photo.city, photo.dateTaken ? String(photo.dateTaken).slice(0, 10) : ''].filter(Boolean).join(' · ')));
