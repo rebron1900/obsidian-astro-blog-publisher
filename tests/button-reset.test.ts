@@ -120,4 +120,32 @@ describe('Obsidian 全局 button 样式污染（0.1.4 回归守卫）', () => {
         expect(photosSrc).toContain("'搜索标题 / 城市 / 相机…'");
         expect(photosSrc).not.toContain('搜索标题/描述/城市');
     });
+
+    it('0.1.7：模式切换 / 编辑按钮不被 Obsidian 全局 button 样式压扁', () => {
+        const edit = body('.abp-preview-edit-btn');
+        expect(edit).toContain('height: auto');
+        expect(edit).toContain('min-height: 24px');
+        expect(edit).toContain('white-space: nowrap');
+        const modeBtn = body('.abp-modal button.abp-mode-btn');
+        expect(modeBtn).toContain('display: inline-flex');
+        expect(modeBtn).toContain('height: auto');
+        expect(modeBtn).toContain('min-height: 0');
+        expect(modeBtn).toContain('white-space: nowrap');
+        expect(body('.abp-modal button.abp-mode-btn.is-active')).toContain('background: var(--abp-accent)');
+        expect(body('.abp-cards-filters > *')).toContain('flex: 0 0 auto');
+        expect(body('.abp-cards-right .abp-pager')).toContain('flex: 0 0 auto');
+        expect(body('.abp-photos-right .abp-pager')).toContain('flex: 0 0 auto');
+        expect(body('.abp-badge.is-current')).toContain('margin-left: auto');
+        expect(body('.abp-modal button.abp-card-row.is-current')).toContain('border-color: var(--abp-accent)');
+    });
+
+    it('0.1.7：照片选择器不再有独立锁定按钮，底栏固定为清空 + 1 个主按钮', () => {
+        expect(photosSrc).not.toContain('锁定选中');
+        expect(photosSrc).not.toContain('data-lock-button');
+        expect(photosSrc).toContain('abp-mode-switch');
+        expect(photosSrc).toContain('data-clear-button');
+        expect(photosSrc).toContain('data-primary-button');
+        expect(photosSrc).toContain('PHOTOS_PAGE_SIZE');
+        expect(photosSrc).not.toContain('matched.slice(0, Math.min(this.limit');
+    });
 });

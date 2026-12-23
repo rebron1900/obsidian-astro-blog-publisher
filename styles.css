@@ -293,9 +293,9 @@
 }
 
 .modal.abp-modal-cards {
-    --dialog-width: min(880px, 92vw);
+    --dialog-width: min(1080px, 92vw);
     --dialog-max-width: 92vw;
-    width: min(880px, 92vw);
+    width: min(1080px, 92vw);
     max-width: 92vw;
     box-sizing: border-box;
 }
@@ -322,6 +322,9 @@
 .abp-modal .abp-form-footer,
 .abp-modal .abp-value-input,
 .abp-modal .abp-card-toolbar,
+.abp-modal .abp-cards-layout,
+.abp-modal .abp-cards-filters,
+.abp-modal .abp-cards-right,
 .abp-modal .abp-photos-layout,
 .abp-modal .abp-photos-filters,
 .abp-modal .abp-photos-footer {
@@ -574,24 +577,64 @@
 
 .abp-kind-row {
     display: flex;
-    flex-wrap: nowrap;
-    gap: 0.4rem;
-    margin-bottom: 0.7rem;
-    overflow-x: auto;
-    padding-bottom: 0.2rem;
-    scrollbar-width: thin;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-bottom: 0;
 }
 
 .abp-kind-row .abp-chip {
     flex: 0 0 auto;
 }
 
-.abp-card-list {
+/* 时间线卡片选择器：与照片选择器一致的「左筛 + 右列」双栏布局（0.1.7） */
+.abp-cards-layout {
+    display: grid;
+    grid-template-columns: minmax(220px, 260px) minmax(0, 1fr);
+    gap: 1rem;
+    height: min(66vh, 620px);
+    min-height: 0;
+}
+
+.abp-cards-filters {
     display: flex;
     flex-direction: column;
-    gap: 0.45rem;
-    max-height: min(56vh, 520px);
+    gap: 0.55rem;
     overflow: auto;
+    padding-right: 0.35rem;
+    min-height: 0;
+}
+
+.abp-cards-filters > * {
+    flex: 0 0 auto;
+}
+
+.abp-cards-right {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    min-height: 0;
+    min-width: 0;
+}
+
+.abp-cards-right .abp-keyboard-hint {
+    flex: 0 0 auto;
+    margin: 0;
+}
+
+.abp-cards-right .abp-pager {
+    flex: 0 0 auto;
+    margin-top: 0;
+}
+
+.abp-card-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: max-content;
+    gap: 0.6rem;
+    align-content: start;
+    overflow: auto;
+    min-height: 0;
+    flex: 1 1 auto;
     padding-right: 0.25rem;
 }
 
@@ -724,9 +767,23 @@
 }
 
 .abp-card-row-title {
+    flex: 1 1 auto;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.abp-badge.is-current {
+    margin-left: auto;
+    background: color-mix(in srgb, var(--abp-accent) 16%, transparent);
+    color: var(--abp-accent);
+    flex: 0 0 auto;
+}
+
+.abp-modal button.abp-card-row.is-current {
+    border-color: var(--abp-accent);
+    box-shadow: inset 0 0 0 1px var(--abp-accent);
 }
 
 .abp-card-row-meta {
@@ -861,6 +918,60 @@
     gap: 0.5rem;
     min-height: 0;
     min-width: 0;
+}
+
+.abp-mode-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.2rem;
+    margin-bottom: 0.65rem;
+    border: 1px solid var(--abp-border-color);
+    border-radius: 999px;
+    background: var(--abp-surface);
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+.abp-modal button.abp-mode-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: auto;
+    min-height: 0;
+    padding: 0.28rem 0.9rem;
+    line-height: 1.2;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--abp-muted);
+    font-size: 0.8rem;
+    font-weight: 500;
+    white-space: nowrap;
+    box-shadow: none;
+    cursor: pointer;
+}
+
+.abp-modal button.abp-mode-btn.is-active {
+    background: var(--abp-accent);
+    color: var(--abp-on-accent);
+}
+
+.abp-modal button.abp-mode-btn:focus-visible {
+    outline: none;
+    box-shadow: var(--abp-focus-ring);
+}
+
+.abp-gallery-hint {
+    flex: 1 1 100%;
+    font-size: 0.74rem;
+    color: var(--abp-muted);
+}
+
+.abp-photos-right .abp-pager {
+    flex: 0 0 auto;
+    margin-top: 0;
+    padding-top: 0.25rem;
 }
 
 .abp-filter-chips {
@@ -1190,6 +1301,7 @@
 
 .abp-live-widget,
 .abp-reading-preview {
+    position: relative;
     width: 100%;
     max-width: 100%;
     min-width: 0;
@@ -1202,6 +1314,60 @@
     color: var(--text-normal);
     overflow-wrap: anywhere;
     overflow: hidden;
+}
+
+/* 预览右上角「编辑」按钮：仅 card / photos / gallery 渲染，不遮挡标题与日期 */
+.abp-preview-edit-btn {
+    position: absolute;
+    top: 0.45rem;
+    right: 0.45rem;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: auto;
+    min-height: 24px;
+    padding: 0.12rem 0.55rem;
+    font-size: 0.72rem;
+    font-weight: 500;
+    line-height: 1.2;
+    white-space: nowrap;
+    color: var(--text-normal);
+    background: var(--abp-surface);
+    border: 1px solid var(--abp-border-color);
+    border-radius: 999px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+    cursor: pointer;
+    transition: border-color var(--abp-transition), color var(--abp-transition);
+}
+
+.abp-preview-edit-btn:hover,
+.abp-preview-edit-btn:focus-visible {
+    border-color: var(--abp-accent);
+    color: var(--abp-accent);
+    outline: none;
+}
+
+.abp-reading-preview .abp-card-head {
+    padding-right: 3.4rem;
+}
+
+.abp-reading-preview .abp-photos-head {
+    padding-right: 3.4rem;
+}
+
+.abp-live-widget .abp-card-head {
+    padding-right: 3.4rem;
+}
+
+.abp-live-widget .abp-photos-head {
+    padding-right: 3.4rem;
+}
+
+/* gallery 预览没有标题行：顶部预留空间，编辑按钮不压住第一张图 */
+.abp-reading-preview[data-preview-type="gallery"] .abp-gallery,
+.abp-live-widget[data-preview-type="gallery"] .abp-gallery {
+    padding-top: 1.7rem;
 }
 
 .abp-live-widget img,
@@ -1384,6 +1550,20 @@
 @media (max-width: 720px) {
     .abp-status-grid {
         grid-template-columns: minmax(0, 1fr);
+    }
+
+    .abp-cards-layout {
+        grid-template-columns: minmax(0, 1fr);
+        height: auto;
+    }
+
+    .abp-cards-filters {
+        max-height: 40vh;
+    }
+
+    .abp-card-list {
+        grid-template-columns: minmax(0, 1fr);
+        max-height: 60vh;
     }
 
     .abp-photos-layout {

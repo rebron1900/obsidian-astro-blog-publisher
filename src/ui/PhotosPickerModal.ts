@@ -1,28 +1,59 @@
 import { Modal, Notice, type App } from 'obsidian';
 import { debounce } from '../debounce';
 import { countMatchingPhotos, linkedPhotoFacets, type CountedOption, type LinkedPhotoFacets } from '../facets';
-import { defaultPhotoFilters, filterPhotos, sortPhotos } from '../photos';
-import { serializePhotos } from '../shortcodes';
+import { defaultPhotoFilters, filterPhotos, filtersFromParams, sortPhotos } from '../photos';
+import type { GalleryImage } from '../shortcodes';
 import type { PhotoFilters, PhotoItem, PhotosBlockParams } from '../types';
 import type AstroBlogPublisherPlugin from '../main';
 import { button, clear, el, image, input, label, select } from './dom';
+import {
+    buildPhotosPickerOutput,
+    describePhotosPicker,
+    matchGallerySelection,
+    orderedSelectedPhotos,
+    paginateItems,
+    PHOTOS_PAGE_SIZE,
+    type PickerMode
+} from './photos-picker-logic';
 import { photoFilterChips } from './ui-logic';
 
 const TOP_TAGS = 20;
 
 type FacetKey = 'album' | 'year' | 'camera' | 'lens' | 'focal' | 'rating';
 
+export interface PhotosPickerEdit {
+    /** 编辑态进入的模式（album / photo）。 */
+    mode: PickerMode;
+    /** 原 photos 块的动态筛选参数。 */
+    params?: PhotosBlockParams;
+    /** 原 photos 块的锁定 ids。 */
+    ids?: string[];
+    /** 原 gallery 块的图片清单。 */
+    gallery?: GalleryImage[];
+}
+
+export interface PhotosPickerModalOptions {
+    edit?: PhotosPickerEdit;
+    /** 提交回调（编辑态由 main.ts 传入，负责围栏校验与原地替换）；抛错则保留弹窗并提示。 */
+    onSubmit?: (text: string) => void;
+}
+
 export class PhotosPickerModal extends Modal {
+    private mode: PickerMode = 'album';
     private filters: PhotoFilters = defaultPhotoFilters();
     private limit: number;
     private selected = new Set<string>();
     private sortOrder: 'newest' | 'oldest' = 'newest';
+    private page = 1;
+    private pageItems: PhotoItem[] = [];
     private tagQuery = '';
     private tagsExpanded = false;
     private statusEl!: HTMLElement;
+    private modeEl!: HTMLElement;
     private bodyEl!: HTMLElement;
     private chipsEl!: HTMLElement;
     private resultsEl!: HTMLElement;
+    private pagerEl!: HTMLElement;
     private footerEl!: HTMLElement;
     private searchInput!: HTMLInputElement;
     private tagRow!: HTMLElement;
@@ -30,23 +61,48 @@ export class PhotosPickerModal extends Modal {
     private tagToggle!: HTMLButtonElement;
     private sortSelect!: HTMLSelectElement;
     private tagModeSelect!: HTMLSelectElement;
+    private limitField!: HTMLElement;
     private clearBtn!: HTMLButtonElement;
-    private lockBtn!: HTMLButtonElement;
+    private primaryBtn!: HTMLButtonElement;
     private facetSelects: Partial<Record<FacetKey, HTMLSelectElement>> = {};
     private facets: LinkedPhotoFacets = { albums: [], years: [], cameras: [], lenses: [], focals: [], ratings: [], tags: [] };
+    private readonly options: PhotosPickerModalOptions;
+    private readonly isEdit: boolean;
+    private pendingGallery: GalleryImage[] | null = null;
+    private galleryApplied = false;
+    private galleryUnmatched = 0;
     private readonly scheduleRender = debounce(() => this.renderResults(), 150);
 
     constructor(
         app: App,
-        private readonly plugin: AstroBlogPublisherPlugin
+        private readonly plugin: AstroBlogPublisherPlugin,
+        options: PhotosPickerModalOptions = {}
     ) {
         super(app);
+        this.options = options;
+        this.isEdit = Boolean(options.edit);
         this.limit = Math.max(1, Math.min(500, plugin.settings.defaultLimit || 12));
+        const edit = options.edit;
+        if (edit) {
+            this.mode = edit.mode;
+            if (edit.mode === 'album') {
+                if (edit.ids?.length) {
+                    this.selected = new Set(edit.ids.map((id) => String(id).trim()).filter(Boolean));
+                } else if (edit.params) {
+                    this.filters = filtersFromParams(edit.params);
+                    this.sortOrder = edit.params.sort === 'oldest' ? 'oldest' : 'newest';
+                    const limit = Number(edit.params.limit);
+                    if (Number.isInteger(limit) && limit > 0 && limit <= 500) this.limit = limit;
+                }
+            } else if (edit.gallery?.length) {
+                this.pendingGallery = edit.gallery;
+            }
+        }
     }
 
     onOpen(): void {
         this.modalEl.addClass('abp-modal', 'abp-modal-wide', 'abp-modal-photos');
-        this.titleEl.setText('插入公开照片 / 动态相册');
+        this.titleEl.setText(this.isEdit ? '修改公开照片 / 动态相册' : '插入公开照片 / 动态相册');
         clear(this.contentEl);
         const head = el('div', 'abp-modal-head');
         this.statusEl = el('span', 'abp-status', '正在读取公开照片清单…');
@@ -58,6 +114,10 @@ export class PhotosPickerModal extends Modal {
             this.rebuild();
         }, 'abp-btn abp-btn-ghost'));
         this.contentEl.appendChild(head);
+        this.modeEl = el('div', 'abp-mode-switch');
+        this.modeEl.setAttribute('role', 'tablist');
+        this.contentEl.appendChild(this.modeEl);
+        this.renderModeSwitch();
         this.bodyEl = el('div', 'abp-photos-layout');
         this.contentEl.appendChild(this.bodyEl);
         this.footerEl = el('div', 'abp-photos-footer');
@@ -70,28 +130,71 @@ export class PhotosPickerModal extends Modal {
         clear(this.contentEl);
     }
 
+    private renderModeSwitch(): void {
+        if (!this.modeEl) return;
+        clear(this.modeEl);
+        const entries: Array<{ mode: PickerMode; label: string }> = [
+            { mode: 'album', label: '相册' },
+            { mode: 'photo', label: '照片' }
+        ];
+        for (const entry of entries) {
+            const active = this.mode === entry.mode;
+            const btn = button(entry.label, () => {
+                if (this.mode === entry.mode) return;
+                this.mode = entry.mode;
+                this.page = 1;
+                this.renderModeSwitch();
+                this.syncModeUi();
+                this.renderResults();
+            }, `abp-mode-btn${active ? ' is-active' : ''}`);
+            btn.setAttribute('data-mode', entry.mode);
+            btn.setAttribute('aria-pressed', String(active));
+            this.modeEl.appendChild(btn);
+        }
+    }
+
+    private syncModeUi(): void {
+        if (this.limitField) this.limitField.style.display = this.mode === 'album' ? '' : 'none';
+    }
+
     private rebuild(): void {
         const data = this.plugin.getPhotoData();
-        if (data && !data.ratingsAvailable) this.filters.rating = '';
-        const publicIds = new Set((data?.manifest.photos || []).map((photo) => photo.id));
-        for (const id of [...this.selected]) if (!publicIds.has(id)) this.selected.delete(id);
+        if (!data) {
+            if (!this.bodyEl) return;
+        }
+        if (data) {
+            if (!data.ratingsAvailable) this.filters.rating = '';
+            const publicIds = new Set(data.manifest.photos.map((photo) => photo.id));
+            for (const id of [...this.selected]) if (!publicIds.has(id)) this.selected.delete(id);
+            if (this.pendingGallery && !this.galleryApplied) {
+                const matched = matchGallerySelection(data.manifest.photos, this.pendingGallery);
+                this.selected = new Set(matched.ids);
+                this.galleryUnmatched = matched.unmatched;
+                this.galleryApplied = true;
+            }
+        }
+        if (!this.bodyEl) return;
         clear(this.bodyEl);
         const filters = el('div', 'abp-photos-filters');
         this.buildFilters(filters);
         const right = el('div', 'abp-photos-right');
         this.chipsEl = el('div', 'abp-filter-chips');
         this.resultsEl = el('div', 'abp-photos-results');
+        this.pagerEl = el('div', 'abp-pager abp-photos-pager');
         right.appendChild(this.chipsEl);
         right.appendChild(this.resultsEl);
+        right.appendChild(this.pagerEl);
         this.bodyEl.appendChild(filters);
         this.bodyEl.appendChild(right);
         this.buildFooter();
+        this.syncModeUi();
         this.refreshFacets();
         this.renderResults();
     }
 
-    /** 任一筛选变化：重算其余维度的选项 → 更新下拉与标签 → 重绘结果。 */
+    /** 任一筛选变化：回到第 1 页、重算其余维度选项 → 更新下拉与标签 → 重绘结果。 */
     private applyFilterChange(): void {
+        this.page = 1;
         this.refreshFacets();
         this.renderResults();
     }
@@ -100,6 +203,7 @@ export class PhotosPickerModal extends Modal {
         const { limit } = this;
         this.filters = defaultPhotoFilters();
         this.limit = limit;
+        this.page = 1;
         this.tagQuery = '';
         this.tagsExpanded = false;
         if (this.searchInput) this.searchInput.value = '';
@@ -165,6 +269,7 @@ export class PhotosPickerModal extends Modal {
         this.sortSelect.dataset.filter = 'sort';
         this.sortSelect.addEventListener('change', () => {
             this.sortOrder = this.sortSelect.value === 'oldest' ? 'oldest' : 'newest';
+            this.page = 1;
             this.renderResults();
         });
         outputGrid.appendChild(label('排序', this.sortSelect));
@@ -179,7 +284,8 @@ export class PhotosPickerModal extends Modal {
                 this.scheduleRender();
             }
         });
-        outputGrid.appendChild(label('预览 limit', limit));
+        this.limitField = label('动态输出上限', limit);
+        outputGrid.appendChild(this.limitField);
         output.appendChild(outputGrid);
         this.tagModeSelect = select(
             [
@@ -308,9 +414,14 @@ export class PhotosPickerModal extends Modal {
     private renderFilterChips(): void {
         if (!this.chipsEl) return;
         clear(this.chipsEl);
+        if (this.galleryApplied && this.galleryUnmatched > 0) {
+            this.chipsEl.appendChild(
+                el('span', 'abp-gallery-hint', `原 gallery 含 ${this.galleryUnmatched} 张外链图片不在公开照片清单中，保存更新将移除。`)
+            );
+        }
         const chips = photoFilterChips(this.filters, this.sortOrder);
         if (!chips.length) {
-            this.chipsEl.appendChild(el('span', 'abp-empty-inline', '未设置筛选条件：按最新优先输出 limit 张'));
+            this.chipsEl.appendChild(el('span', 'abp-empty-inline', '未设置筛选条件：按最新优先输出动态相册'));
             return;
         }
         this.chipsEl.appendChild(el('span', 'abp-filter-chips-title', '筛选条件'));
@@ -355,69 +466,79 @@ export class PhotosPickerModal extends Modal {
         this.clearBtn.setAttribute('data-clear-button', 'true');
         this.clearBtn.disabled = true;
         actions.appendChild(this.clearBtn);
-        this.lockBtn = button('锁定选中 (0)', () => {
-            const ids = this.selectedPublicIds();
-            if (!ids.length) return;
-            try {
-                this.plugin.insertText(serializePhotos({}, ids));
-                this.close();
-            } catch (error) {
-                new Notice(`插入失败：${error instanceof Error ? error.message : String(error)}`);
-            }
-        }, 'abp-btn');
-        this.lockBtn.setAttribute('data-lock-button', 'true');
-        this.lockBtn.disabled = true;
-        actions.appendChild(this.lockBtn);
-        actions.appendChild(
-            button('插入动态相册', () => {
-                const params = this.currentParams();
-                try {
-                    this.plugin.insertText(serializePhotos(params));
-                    this.close();
-                } catch (error) {
-                    new Notice(`插入失败：${error instanceof Error ? error.message : String(error)}`);
-                }
-            }, 'abp-btn abp-btn-primary')
-        );
+        this.primaryBtn = button('插入动态相册', () => this.submit(), 'abp-btn abp-btn-primary');
+        this.primaryBtn.setAttribute('data-primary-button', 'true');
+        actions.appendChild(this.primaryBtn);
         this.footerEl.appendChild(actions);
     }
 
-    private selectedPublicIds(): string[] {
-        const publicIds = new Set((this.plugin.getPhotoData()?.manifest.photos || []).map((photo) => photo.id));
-        return [...this.selected].filter((id) => publicIds.has(id));
+    private submit(): void {
+        try {
+            const data = this.plugin.getPhotoData();
+            const output = buildPhotosPickerOutput({
+                mode: this.mode,
+                filters: this.filters,
+                limit: this.limit,
+                sortOrder: this.sortOrder,
+                allPhotos: data?.manifest.photos || [],
+                selectedIds: this.selected
+            });
+            if (this.options.onSubmit) this.options.onSubmit(output);
+            else this.plugin.insertText(output);
+            this.close();
+        } catch (error) {
+            new Notice(`${this.isEdit ? '更新' : '插入'}失败：${error instanceof Error ? error.message : String(error)}`);
+        }
     }
 
-    private currentParams(): PhotosBlockParams {
-        const params: PhotosBlockParams = { limit: this.limit };
-        for (const key of ['search', 'album', 'year', 'camera', 'lens', 'focal', 'rating'] as const) {
-            const value = this.filters[key];
-            if (value) params[key] = value;
-        }
-        if (this.filters.tags.length) {
-            params.tags = [...this.filters.tags];
-            params.tagMode = this.filters.tagMode;
-        }
-        if (this.sortOrder === 'oldest') params.sort = 'oldest';
-        return params;
+    private renderPager(paged: { page: number; pages: number; total: number }): void {
+        clear(this.pagerEl);
+        if (paged.total === 0) return;
+        const prev = button('‹ 上一页', () => {
+            if (this.page <= 1) return;
+            this.page -= 1;
+            this.renderResults();
+        }, 'abp-btn abp-btn-ghost');
+        prev.disabled = paged.page <= 1;
+        const next = button('下一页 ›', () => {
+            if (this.page >= paged.pages) return;
+            this.page += 1;
+            this.renderResults();
+        }, 'abp-btn abp-btn-ghost');
+        next.disabled = paged.page >= paged.pages;
+        this.pagerEl.appendChild(prev);
+        this.pagerEl.appendChild(el('span', 'abp-pager-text', `${paged.page} / ${paged.pages}`));
+        this.pagerEl.appendChild(next);
     }
 
     private renderResults(): void {
         if (!this.resultsEl) return;
         const data = this.plugin.getPhotoData();
         const all = data?.manifest.photos || [];
-        const matched = sortPhotos(filterPhotos(all, this.filters, data?.ratings || {}), this.sortOrder);
-        const preview = matched.slice(0, Math.min(this.limit, 500));
-        const selectedCount = this.selectedPublicIds().length;
+        const ratings = data?.ratings || {};
+        const matched = sortPhotos(filterPhotos(all, this.filters, ratings), this.sortOrder);
+        const paged = paginateItems(matched, this.page, PHOTOS_PAGE_SIZE);
+        this.page = paged.page;
+        this.pageItems = paged.items;
+        const selected = orderedSelectedPhotos(all, this.selected);
+        const action = describePhotosPicker({
+            mode: this.mode,
+            selectedCount: selected.length,
+            edit: this.isEdit,
+            matchedCount: matched.length,
+            page: paged.page,
+            pages: paged.pages,
+            ratingsAvailable: data ? data.ratingsAvailable : true
+        });
         this.renderFilterChips();
-        const info = this.footerEl.querySelector<HTMLElement>('[data-photos-info]');
-        if (info) {
-            info.textContent = `匹配 ${matched.length} 张 · 显示 ${preview.length} 张 · 已选 ${selectedCount} 张${data && !data.ratingsAvailable ? ' · 评分暂不可用' : ''}`;
+        const info = this.footerEl?.querySelector<HTMLElement>('[data-photos-info]');
+        if (info) info.textContent = action.info;
+        if (this.clearBtn) this.clearBtn.disabled = selected.length === 0;
+        if (this.primaryBtn) {
+            this.primaryBtn.setText(action.label);
+            this.primaryBtn.disabled = action.disabled;
         }
-        if (this.clearBtn) this.clearBtn.disabled = selectedCount === 0;
-        if (this.lockBtn) {
-            this.lockBtn.disabled = selectedCount === 0;
-            this.lockBtn.setText(`锁定选中 (${selectedCount})`);
-        }
+        this.renderPager(paged);
         this.statusEl.textContent = (
             data
                 ? `公开照片 ${all.length} 张 · ${data.manifest.albums.length} 个相册 · 当前条件 ${countMatchingPhotos(all, this.filters, data.ratings)} 张${data.warning ? ` · ${data.warning}` : ''}`
@@ -428,12 +549,12 @@ export class PhotosPickerModal extends Modal {
             this.resultsEl.appendChild(el('p', 'abp-empty', '没有可用的公开照片清单；请配置 photo-api 或刷新。'));
             return;
         }
-        if (!preview.length) {
+        if (!paged.items.length) {
             this.resultsEl.appendChild(el('p', 'abp-empty', '没有符合筛选条件的公开照片。'));
             return;
         }
         const grid = el('div', 'abp-photo-grid');
-        for (const photo of preview) {
+        for (const photo of paged.items) {
             grid.appendChild(this.renderPhotoCard(photo));
         }
         this.resultsEl.appendChild(grid);

@@ -1,6 +1,6 @@
 {
   "name": "obsidian-astro-blog-publisher",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "PC Obsidian plugin for astro-book Obsidian blog shortcodes, cards and photo albums",
   "main": "main.js",
   "scripts": {
@@ -9,7 +9,11 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
-  "keywords": ["obsidian", "astro", "blog"],
+  "keywords": [
+    "obsidian",
+    "astro",
+    "blog"
+  ],
   "author": "筑成",
   "license": "MIT",
   "devDependencies": {

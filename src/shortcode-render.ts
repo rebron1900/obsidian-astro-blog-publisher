@@ -19,11 +19,17 @@ export interface ShortcodeRenderer {
     isDisposed(): boolean;
 }
 
+export interface ShortcodeRendererOptions {
+    /** 点击预览右上角「编辑」时回调（仅 card / photos / gallery 会渲染按钮）。 */
+    onEdit?: () => void;
+}
+
 export function createShortcodeRenderer(
     language: string,
     source: string,
     el: HTMLElement,
-    getPreviewContext: () => PreviewContext
+    getPreviewContext: () => PreviewContext,
+    options: ShortcodeRendererOptions = {}
 ): ShortcodeRenderer {
     let disposed = false;
     let parsed: ReturnType<typeof parseShortcodeBlock> | null | undefined;
@@ -44,7 +50,7 @@ export function createShortcodeRenderer(
                     showError('短代码无法解析，请检查字段格式。');
                     return;
                 }
-                renderPreviewModel(buildPreviewModel(parsed, getPreviewContext()), el);
+                renderPreviewModel(buildPreviewModel(parsed, getPreviewContext()), el, options.onEdit ? { onEdit: options.onEdit } : {});
             } catch (error) {
                 showError(`预览失败：${error instanceof Error ? error.message : String(error)}`);
             }

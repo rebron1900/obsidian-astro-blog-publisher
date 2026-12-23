@@ -59,10 +59,31 @@ function linkButton(href: string, text: string): HTMLElement | null {
     return anchor;
 }
 
-export function renderPreviewModel(model: PreviewModel, container: HTMLElement): HTMLElement {
+export interface PreviewRenderOptions {
+    /** 仅 card / photos / gallery 使用：在预览右上角渲染「编辑」按钮。 */
+    onEdit?: () => void;
+}
+
+function previewEditButton(onEdit: () => void): HTMLButtonElement {
+    const btn = el('button', 'abp-preview-edit-btn', '编辑');
+    btn.type = 'button';
+    btn.title = '修改此代码块';
+    btn.setAttribute('aria-label', '编辑此短代码');
+    btn.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onEdit();
+    });
+    return btn;
+}
+
+export function renderPreviewModel(model: PreviewModel, container: HTMLElement, options: PreviewRenderOptions = {}): HTMLElement {
     clearElement(container);
     container.classList.add('abp-preview');
     container.setAttribute('data-preview-type', model.type);
+    if (options.onEdit && (model.type === 'card' || model.type === 'photos' || model.type === 'gallery')) {
+        container.appendChild(previewEditButton(options.onEdit));
+    }
 
     if (model.type === 'gallery') {
         const grid = el('div', 'abp-gallery');

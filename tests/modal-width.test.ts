@@ -15,7 +15,7 @@ function rule(selector: string): string {
 describe('弹窗宽度写在外壳 .modal 上（防右侧裁切）', () => {
     const cases: Array<[string, string, number]> = [
         ['abp-modal-wide', '--dialog-width', 1080],
-        ['abp-modal-cards', '--dialog-width', 880],
+        ['abp-modal-cards', '--dialog-width', 1080],
         ['abp-modal-form', '--dialog-width', 600]
     ];
 
@@ -54,5 +54,40 @@ describe('弹窗宽度写在外壳 .modal 上（防右侧裁切）', () => {
         expect(blocks).not.toBeNull();
         expect(blocks?.[1]).toContain('max-width: 100%');
         expect(blocks?.[1]).toContain('min-width: 0');
+    });
+
+    it('卡片选择器改为左筛右两列：与照片选择器同宽 1080px 的双栏布局', () => {
+        const layout = rule('.abp-cards-layout');
+        expect(layout).toContain('display: grid');
+        expect(layout).toContain('grid-template-columns: minmax(220px, 260px) minmax(0, 1fr)');
+        expect(layout).toContain('height: min(66vh, 620px)');
+        const right = rule('.abp-cards-right');
+        expect(right).toContain('display: flex');
+        expect(right).toContain('flex-direction: column');
+        expect(right).toContain('min-height: 0');
+        const list = rule('.abp-card-list');
+        expect(list).toContain('display: grid');
+        expect(list).toContain('grid-template-columns: repeat(2, minmax(0, 1fr))');
+        expect(list).toContain('grid-auto-rows: max-content');
+        expect(list).toContain('overflow: auto');
+        expect(list).toContain('align-content: start');
+        const filters = rule('.abp-cards-filters');
+        expect(filters).toContain('flex-direction: column');
+        expect(filters).toContain('overflow: auto');
+    });
+
+    it('窄屏 <=720px 双栏退化为单列上下堆叠', () => {
+        const media = /@media \(max-width: 720px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
+        expect(media).toMatch(/\.abp-cards-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
+        expect(media).toMatch(/\.abp-card-list\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
+    });
+
+    it('预览「编辑」按钮固定在右上角，标题/照片头部留出右侧内边距不被遮挡', () => {
+        const btn = rule('.abp-preview-edit-btn');
+        expect(btn).toContain('position: absolute');
+        expect(btn).toContain('top: 0.45rem');
+        expect(btn).toContain('right: 0.45rem');
+        expect(rule('.abp-reading-preview .abp-card-head')).toContain('padding-right: 3.4rem');
+        expect(rule('.abp-reading-preview .abp-photos-head')).toContain('padding-right: 3.4rem');
     });
 });

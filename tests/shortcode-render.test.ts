@@ -109,3 +109,87 @@ describe('registerMarkdownCodeBlockProcessor 统一渲染器（0.1.6 回归守�
         }
     });
 });
+
+describe('预览卡片「编辑」按钮（0.1.7）', () => {
+    const GALLERY_SOURCE = 'https://photos.996288.xyz/a.jpg | 图一\nhttps://photos.996288.xyz/b.jpg | 图二';
+    const PHOTOS_SOURCE = 'album: "jieqi"\nlimit: 6';
+
+    it('card / photos / gallery 只渲染 1 个编辑按钮，连续重绘 3 次不重复也不丢失', () => {
+        const restore = installDomStub();
+        try {
+            const cases: Array<[string, string]> = [
+                ['card', CARD_SOURCE],
+                ['photos', PHOTOS_SOURCE],
+                ['gallery', GALLERY_SOURCE]
+            ];
+            for (const [language, source] of cases) {
+                const el = stubEl();
+                const root = el as unknown as StubNode;
+                const renderer = createShortcodeRenderer(language, source, el, () => ({ cards: [REAL_CARD], photoData: null }), { onEdit: () => undefined });
+                renderer.render();
+                expect(findAll(root, 'abp-preview-edit-btn'), language).toHaveLength(1);
+                renderer.render();
+                renderer.render();
+                expect(findAll(root, 'abp-preview-edit-btn'), language).toHaveLength(1);
+            }
+        } finally {
+            restore();
+        }
+    });
+
+    it('bookmark / embed / video 不渲染编辑按钮', () => {
+        const restore = installDomStub();
+        try {
+            const sources: Array<[string, string]> = [
+                ['bookmark', 'url: "https://example.com/a"\ntitle: "书签"'],
+                ['embed', 'src: "https://example.com/embed"\ntitle: "嵌入"'],
+                ['video', 'src: "https://example.com/a.mp4"']
+            ];
+            for (const [language, source] of sources) {
+                const el = stubEl();
+                const root = el as unknown as StubNode;
+                const renderer = createShortcodeRenderer(language, source, el, () => ({ cards: [], photoData: null }), { onEdit: () => undefined });
+                renderer.render();
+                expect(findAll(root, 'abp-preview-edit-btn'), language).toHaveLength(0);
+            }
+        } finally {
+            restore();
+        }
+    });
+
+    it('点击编辑按钮触发回调并阻止默认行为/冒泡；未提供回调时不渲染按钮', () => {
+        const restore = installDomStub();
+        try {
+            const el = stubEl();
+            const root = el as unknown as StubNode;
+            let clicks = 0;
+            let prevented = 0;
+            let stopped = 0;
+            const renderer = createShortcodeRenderer('card', CARD_SOURCE, el, () => ({ cards: [REAL_CARD], photoData: null }), {
+                onEdit: () => {
+                    clicks += 1;
+                }
+            });
+            renderer.render();
+            const button = findAll(root, 'abp-preview-edit-btn')[0];
+            button.dispatch('click', {
+                preventDefault: () => {
+                    prevented += 1;
+                },
+                stopPropagation: () => {
+                    stopped += 1;
+                }
+            });
+            expect(clicks).toBe(1);
+            expect(prevented).toBe(1);
+            expect(stopped).toBe(1);
+
+            const plainEl = stubEl();
+            const plain = createShortcodeRenderer('card', CARD_SOURCE, plainEl, () => ({ cards: [REAL_CARD], photoData: null }));
+            plain.render();
+            expect(findAll(plainEl as unknown as StubNode, 'abp-preview-edit-btn')).toHaveLength(0);
+        } finally {
+            restore();
+        }
+    });
+});

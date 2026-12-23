@@ -2,6 +2,7 @@ import { editorLivePreviewField, MarkdownRenderChild, MarkdownView, Notice, Plug
 import { promises as fs } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { normalizeCardsIndex } from './cards';
+import { computeBlockReplacement } from './block-replace';
 import type { TextCache } from './cache';
 import { loadJsonWithFallback, type HttpGet, type LocalTextReader } from './data-source';
 import { createLivePreviewExtension, refreshLivePreviewEffect } from './live-preview';
@@ -9,6 +10,7 @@ import { expandHome, resolveExternalFilePath } from './paths';
 import { loadPhotoData } from './photo-source';
 import type { PreviewContext } from './preview';
 import { createShortcodeRenderer, type ShortcodeRenderer } from './shortcode-render';
+import { parseShortcodeBlock } from './shortcodes';
 import { ShortcodeSuggest } from './suggest';
 import { INSERT_TEMPLATES, type InsertTemplateKey } from './templates';
 import { DEFAULT_SETTINGS, type AstroBlogSettings, type CardsPickerSnapshot, type PhotoData, type PickerCard } from './types';
@@ -195,13 +197,67 @@ export default class AstroBlogPublisherPlugin extends Plugin {
 
     private registerReadingView(): void {
         for (const language of ['gallery', 'photos', 'card', 'bookmark', 'embed', 'video']) {
+            const editable = language === 'gallery' || language === 'photos' || language === 'card';
             this.registerMarkdownCodeBlockProcessor(language, (source, el, ctx: MarkdownPostProcessorContext) => {
-                const renderer = createShortcodeRenderer(language, source, el, () => this.previewContext());
+                const options = editable
+                    ? { onEdit: () => this.openEditModal(language, source, el, ctx) }
+                    : {};
+                const renderer = createShortcodeRenderer(language, source, el, () => this.previewContext(), options);
                 ctx.addChild(new ShortcodeRenderChild(el, renderer, this.readingRenderers));
                 // 首帧无条件渲染：Obsidian 传入的 el 此刻可能尚未挂载（isConnected === false）。
                 renderer.render();
             });
         }
+    }
+
+    /** 打开对应弹窗的编辑态；提交时校验围栏块位置并原地替换。 */
+    private openEditModal(language: string, source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext): void {
+        const parsed = parseShortcodeBlock(language, source);
+        if (!parsed) {
+            new Notice('短代码无法解析，无法修改。');
+            return;
+        }
+        const onSubmit = (text: string) => this.replaceBlockText(language, el, ctx, text);
+        if (parsed.lang === 'card') {
+            new CardPickerModal(this.app, this, { edit: { kind: parsed.kind, id: parsed.id }, onSubmit }).open();
+            return;
+        }
+        if (parsed.lang === 'photos') {
+            const ids = parsed.params.ids?.length ? parsed.params.ids : undefined;
+            new PhotosPickerModal(this.app, this, {
+                edit: ids ? { mode: 'album', ids } : { mode: 'album', params: parsed.params },
+                onSubmit
+            }).open();
+            return;
+        }
+        if (parsed.lang === 'gallery') {
+            new PhotosPickerModal(this.app, this, {
+                edit: { mode: 'photo', gallery: parsed.images },
+                onSubmit
+            }).open();
+        }
+    }
+
+    /** 找到与当前代码块所在文件匹配的可编辑 Markdown 视图（阅读视图/只读没有可编辑编辑器）。 */
+    private editorForSourcePath(sourcePath: string): Editor | null {
+        let found: Editor | null = null;
+        this.app.workspace.iterateAllLeaves((leaf) => {
+            if (found) return;
+            const view = leaf.view;
+            if (!(view instanceof MarkdownView)) return;
+            if (sourcePath && view.file?.path !== sourcePath) return;
+            if (view.getMode?.() === 'preview') return;
+            found = view.editor;
+        });
+        return found;
+    }
+
+    private replaceBlockText(language: string, el: HTMLElement, ctx: MarkdownPostProcessorContext, text: string): void {
+        const result = computeBlockReplacement(ctx.getSectionInfo(el), language);
+        if (!result.ok) throw new Error(result.error);
+        const editor = this.editorForSourcePath(ctx.sourcePath);
+        if (!editor) throw new Error('请在可编辑的 Markdown 视图中修改此代码块');
+        editor.replaceRange(text, result.from, result.to);
     }
 
     /** 统一插入文本；无活动 Markdown 编辑器时提示。 */
