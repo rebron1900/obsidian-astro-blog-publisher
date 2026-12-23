@@ -127,6 +127,10 @@ export class CreateArticleModal extends Modal {
                     ? `候选来自 55-Blog 已有文章：标签 ${meta.tags.length} 个 · 地点 ${meta.places.length} 个 · 相册 ${meta.albums.length} 个（高频优先）`
                     : '55-Blog 里还没有可复用的标签 / 地点 / 相册，可直接输入新值。'
             );
+            // 弹窗是同步构建的，构造时 Vault 索引可能还是空的；就绪后补回「+ 高频候选」快捷按钮
+            this.tagsInput.refreshQuickAdd();
+            this.placesInput.refreshQuickAdd();
+            this.albumsInput.refreshQuickAdd();
         });
     }
 

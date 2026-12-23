@@ -32,6 +32,9 @@
 .abp-settings input,
 .abp-settings select {
     height: var(--abp-control-height);
+    box-sizing: border-box;
+    max-width: 100%;
+    min-width: 0;
     border-radius: var(--abp-radius-sm);
     border: 1px solid var(--abp-border-color);
     background: var(--abp-surface);
@@ -194,17 +197,57 @@
 }
 
 /* ---------- 弹窗尺寸 ---------- */
+/* 宽度必须写在 .modal 外壳上：只写内层 .modal-content 会让内容溢出外壳、被裁切并出现横向滚动条。
+ * 同时覆盖 Obsidian 的 --dialog-width / --dialog-max-width，避免被默认窄框限制。*/
+.modal.abp-modal {
+    box-sizing: border-box;
+    max-height: 92vh;
+}
 
-.abp-modal-wide .modal-content {
+.modal.abp-modal-wide {
+    --dialog-width: min(1080px, 92vw);
+    --dialog-max-width: 92vw;
     width: min(1080px, 92vw);
+    max-width: 92vw;
+    box-sizing: border-box;
 }
 
-.abp-modal-cards .modal-content {
+.modal.abp-modal-cards {
+    --dialog-width: min(880px, 92vw);
+    --dialog-max-width: 92vw;
     width: min(880px, 92vw);
+    max-width: 92vw;
+    box-sizing: border-box;
 }
 
-.abp-modal-form .modal-content {
+.modal.abp-modal-form {
+    --dialog-width: min(600px, 92vw);
+    --dialog-max-width: 92vw;
     width: min(600px, 92vw);
+    max-width: 92vw;
+    box-sizing: border-box;
+}
+
+.modal.abp-modal .modal-content {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+/* 内部区块一律可收缩，任何视口下都不撑出横向滚动条 */
+.abp-modal .abp-modal-head,
+.abp-modal .abp-form-body,
+.abp-modal .abp-form-grid,
+.abp-modal .abp-form-footer,
+.abp-modal .abp-value-input,
+.abp-modal .abp-card-toolbar,
+.abp-modal .abp-photos-layout,
+.abp-modal .abp-photos-filters,
+.abp-modal .abp-photos-footer {
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
 }
 
 .abp-modal-form .modal-title,

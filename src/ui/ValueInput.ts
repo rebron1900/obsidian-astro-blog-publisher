@@ -62,6 +62,11 @@ export class ValueInput {
         this.inputEl.focus();
     }
 
+    /** 候选数据是异步就绪时（如 Vault 首次读取），就绪后调用以补显高频候选快捷按钮。 */
+    refreshQuickAdd(): void {
+        this.renderQuickAdd();
+    }
+
     private addValue(raw: string): boolean {
         const value = String(raw ?? '').trim();
         if (!value) return false;

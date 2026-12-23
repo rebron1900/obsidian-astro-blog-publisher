@@ -45,7 +45,7 @@ export class PhotosPickerModal extends Modal {
     }
 
     onOpen(): void {
-        this.modalEl.addClass('abp-modal abp-modal-wide', 'abp-modal-photos');
+        this.modalEl.addClass('abp-modal', 'abp-modal-wide', 'abp-modal-photos');
         this.titleEl.setText('插入公开照片 / 动态相册');
         clear(this.contentEl);
         const head = el('div', 'abp-modal-head');
