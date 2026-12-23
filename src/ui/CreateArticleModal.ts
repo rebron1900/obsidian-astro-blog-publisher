@@ -1,7 +1,8 @@
 import { Modal, Notice, TFile, normalizePath, type App } from 'obsidian';
 import type AstroBlogPublisherPlugin from '../main';
-import { beijingParts, buildArticleTemplate } from '../templates';
+import { beijingParts, buildArticleTemplate, slugifyTitle } from '../templates';
 import { button, clear, el, input, label, select } from './dom';
+import { ValueInput } from './ValueInput';
 
 function safeFileName(title: string): string {
     const name = String(title || '未命名文章')
@@ -14,9 +15,12 @@ function safeFileName(title: string): string {
 export class CreateArticleModal extends Modal {
     private titleInput!: HTMLInputElement;
     private statusSelect!: HTMLSelectElement;
-    private tagsInput!: HTMLInputElement;
-    private placesInput!: HTMLInputElement;
+    private tagsInput!: ValueInput;
+    private placesInput!: ValueInput;
+    private albumsInput!: ValueInput;
     private fullwidthSelect!: HTMLSelectElement;
+    private slugPreview!: HTMLElement;
+    private metaHint!: HTMLElement;
     private messageEl!: HTMLElement;
 
     constructor(
@@ -32,6 +36,13 @@ export class CreateArticleModal extends Modal {
         clear(this.contentEl);
         this.titleInput = input('文章标题（可中文）', '');
         this.contentEl.appendChild(label('标题', this.titleInput));
+
+        this.slugPreview = el('code', 'abp-slug-preview', '');
+        const slugRow = el('div', 'abp-slug-row');
+        slugRow.appendChild(el('span', 'abp-field-label', 'slug'));
+        slugRow.appendChild(this.slugPreview);
+        this.contentEl.appendChild(slugRow);
+
         this.statusSelect = select(
             [
                 { value: 'draft', label: 'draft（草稿）' },
@@ -40,10 +51,28 @@ export class CreateArticleModal extends Modal {
             'draft'
         );
         this.contentEl.appendChild(label('status', this.statusSelect));
-        this.tagsInput = input('标签，逗号分隔，例如：随笔, 读书', '');
-        this.contentEl.appendChild(label('tags', this.tagsInput));
-        this.placesInput = input('地点，逗号分隔（可选）', '');
-        this.contentEl.appendChild(label('places', this.placesInput));
+
+        // 三个多值字段共用 Vault 已有 frontmatter 的高频候选；输入即筛，不再一次摊开全部
+        const emptyMeta = () => this.plugin.getBlogMeta();
+        this.tagsInput = new ValueInput({
+            placeholder: '输入筛选标签，回车添加（可自由输入新标签）',
+            suggestions: () => emptyMeta().tags
+        });
+        this.contentEl.appendChild(label('tags', this.tagsInput.el));
+        this.placesInput = new ValueInput({
+            placeholder: '输入筛选地点，回车添加',
+            suggestions: () => emptyMeta().places
+        });
+        this.contentEl.appendChild(label('places', this.placesInput.el));
+        this.albumsInput = new ValueInput({
+            placeholder: '输入筛选相册 slug，回车添加',
+            suggestions: () => emptyMeta().albums
+        });
+        this.contentEl.appendChild(label('albums', this.albumsInput.el));
+
+        this.metaHint = el('p', 'abp-hint', '正在读取 55-Blog 里已有的标签 / 地点 / 相册…');
+        this.contentEl.appendChild(this.metaHint);
+
         this.fullwidthSelect = select(
             [
                 { value: 'false', label: '普通宽度' },
@@ -52,15 +81,32 @@ export class CreateArticleModal extends Modal {
             'false'
         );
         this.contentEl.appendChild(label('fullwidth', this.fullwidthSelect));
+
         this.messageEl = el('p', 'abp-warning');
         this.contentEl.appendChild(this.messageEl);
         const actions = el('div', 'abp-modal-actions');
         actions.appendChild(button('创建并打开', () => void this.create(), 'abp-btn abp-btn-primary'));
         actions.appendChild(button('取消', () => this.close(), 'abp-btn'));
         this.contentEl.appendChild(actions);
+
+        const updateSlug = () => {
+            this.slugPreview.setText(slugifyTitle(this.titleInput.value.trim() || '未命名文章'));
+        };
+        updateSlug();
+        this.titleInput.addEventListener('input', updateSlug);
         this.titleInput.focus();
         this.titleInput.addEventListener('keydown', (event) => {
+            if (event.isComposing) return;
             if (event.key === 'Enter') void this.create();
+        });
+
+        void this.plugin.ensureBlogMeta().then((meta) => {
+            const total = meta.tags.length + meta.places.length + meta.albums.length;
+            this.metaHint.setText(
+                total
+                    ? `候选来自 55-Blog 已有文章：标签 ${meta.tags.length} 个 · 地点 ${meta.places.length} 个 · 相册 ${meta.albums.length} 个（高频优先）`
+                    : '55-Blog 里还没有可复用的标签 / 地点 / 相册，可直接输入新值。'
+            );
         });
     }
 
@@ -76,13 +122,13 @@ export class CreateArticleModal extends Modal {
         }
         const now = new Date();
         const parts = beijingParts(now);
-        const splitList = (value: string) => value.split(',').map((item) => item.trim()).filter(Boolean);
         const content = buildArticleTemplate({
             title,
             date: now,
             status: this.statusSelect.value === 'published' ? 'published' : 'draft',
-            tags: splitList(this.tagsInput.value),
-            places: splitList(this.placesInput.value),
+            tags: this.tagsInput.getValues(),
+            places: this.placesInput.getValues(),
+            albums: this.albumsInput.getValues(),
             fullwidth: this.fullwidthSelect.value === 'true'
         });
         const blogRoot = '55-Blog';

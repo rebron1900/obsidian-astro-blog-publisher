@@ -1,23 +1,27 @@
 import { Modal, Notice, type App } from 'obsidian';
-import { cardKindLabel, filterCards, paginateCards, sortCards } from '../cards';
+import { cardKindLabel, cardPickerFacets, filterCardsAdvanced, paginateCards, sortCards, type CardPickerFacets } from '../cards';
 import { debounce } from '../debounce';
 import { serializeCard } from '../shortcodes';
 import { CARD_KINDS, type CardKind } from '../types';
 import type AstroBlogPublisherPlugin from '../main';
-import { button, clear, el, image, input } from './dom';
+import { button, clear, el, image, input, select } from './dom';
 
 export class CardPickerModal extends Modal {
     private kind: CardKind | 'all' = 'all';
     private query = '';
+    private year = '';
+    private tag = '';
     private page = 1;
     private statusEl!: HTMLElement;
     private listEl!: HTMLElement;
     private pagerEl!: HTMLElement;
+    private filterEl!: HTMLElement;
     private search!: HTMLInputElement;
     private kindRow!: HTMLElement;
+    private facets: CardPickerFacets = { kinds: [], years: [], tags: [], total: 0 };
     private readonly scheduleRender = debounce(() => {
         this.page = 1;
-        this.renderList();
+        this.renderAll();
     }, 150);
 
     constructor(
@@ -53,6 +57,9 @@ export class CardPickerModal extends Modal {
         searchWrap.appendChild(this.search);
         root.appendChild(searchWrap);
 
+        this.filterEl = el('div', 'abp-card-filters');
+        root.appendChild(this.filterEl);
+
         this.kindRow = el('div', 'abp-kind-row');
         root.appendChild(this.kindRow);
         this.listEl = el('div', 'abp-card-list');
@@ -60,7 +67,7 @@ export class CardPickerModal extends Modal {
         this.pagerEl = el('div', 'abp-pager');
         root.appendChild(this.pagerEl);
 
-        this.renderKinds();
+        this.renderAll();
         void this.plugin.ensureCardsLoaded().then(() => this.renderAll());
     }
 
@@ -69,13 +76,20 @@ export class CardPickerModal extends Modal {
         clear(this.contentEl);
     }
 
+    private currentFilter() {
+        return { kind: this.kind, query: this.query, year: this.year, tag: this.tag } as const;
+    }
+
     private renderAll(): void {
+        this.facets = cardPickerFacets(this.plugin.getCards(), this.currentFilter());
         this.renderKinds();
+        this.renderFilters();
         this.renderList();
     }
 
     private renderKinds(): void {
         clear(this.kindRow);
+        const counts = new Map(this.facets.kinds.map((entry) => [entry.kind, entry.count]));
         const items: Array<{ key: CardKind | 'all'; label: string }> = [
             { key: 'all', label: '全部' },
             ...CARD_KINDS.map((kind) => ({ key: kind, label: cardKindLabel(kind) }))
@@ -86,19 +100,74 @@ export class CardPickerModal extends Modal {
                 this.page = 1;
                 this.renderAll();
             }, `abp-chip${this.kind === item.key ? ' is-active' : ''}`);
-            const count = item.key === 'all' ? this.plugin.getCards().length : this.plugin.getCards().filter((card) => card.kind === item.key).length;
-            btn.appendChild(el('span', 'abp-chip-count', String(count)));
+            btn.appendChild(el('span', 'abp-chip-count', String(counts.get(item.key) ?? 0)));
             this.kindRow.appendChild(btn);
         }
     }
 
+    /** 年份 / 标签只在当前 kind + 搜索词范围内联动；清空按钮恢复全部条件。 */
+    private renderFilters(): void {
+        clear(this.filterEl);
+        const yearNode = select(
+            [{ value: '', label: '全部年份' }, ...this.facets.years.map((entry) => ({ value: entry.value, label: `${entry.value} (${entry.count})` }))],
+            this.year
+        );
+        yearNode.disabled = this.facets.years.length === 0;
+        yearNode.addEventListener('change', () => {
+            this.year = yearNode.value;
+            this.page = 1;
+            this.renderAll();
+        });
+        const yearWrap = el('label', 'abp-field abp-card-filter');
+        yearWrap.appendChild(el('span', 'abp-field-label', '年份'));
+        yearWrap.appendChild(yearNode);
+        this.filterEl.appendChild(yearWrap);
+
+        const tagOptions = this.facets.tags
+            .slice(0, 60)
+            .map((entry) => ({ value: entry.tag, label: `${entry.tag} (${entry.count})` }));
+        // 已选标签若被 60 条上限截掉，仍补回下拉并选中，避免显示成「全部标签」。
+        if (this.tag && !tagOptions.some((entry) => entry.value.toLowerCase() === this.tag.toLowerCase())) {
+            const picked = this.facets.tags.find((entry) => entry.tag.toLowerCase() === this.tag.toLowerCase());
+            tagOptions.push({ value: this.tag, label: `${this.tag} (${picked?.count ?? 0})` });
+        }
+        const tagNode = select([{ value: '', label: '全部标签' }, ...tagOptions], this.tag);
+        tagNode.disabled = this.facets.tags.length === 0;
+        tagNode.addEventListener('change', () => {
+            this.tag = tagNode.value;
+            this.page = 1;
+            this.renderAll();
+        });
+        const tagWrap = el('label', 'abp-field abp-card-filter');
+        tagWrap.appendChild(el('span', 'abp-field-label', '高频标签'));
+        tagWrap.appendChild(tagNode);
+        this.filterEl.appendChild(tagWrap);
+
+        const hasFilter = Boolean(this.year || this.tag || this.query || this.kind !== 'all');
+        const reset = button('清空筛选', () => {
+            this.kind = 'all';
+            this.year = '';
+            this.tag = '';
+            this.query = '';
+            this.search.value = '';
+            this.page = 1;
+            this.renderAll();
+        }, 'abp-btn abp-btn-ghost');
+        reset.disabled = !hasFilter;
+        this.filterEl.appendChild(reset);
+    }
+
     private renderList(): void {
-        const all = sortCards(filterCards(this.plugin.getCards(), { kind: this.kind, query: this.query }));
+        const all = sortCards(filterCardsAdvanced(this.plugin.getCards(), this.currentFilter()));
         const page = paginateCards(all, this.page, this.plugin.settings.cardsPageSize);
         this.page = page.page;
         clear(this.listEl);
         clear(this.pagerEl);
-        this.statusEl.setText(`${page.total} 条公开卡片${this.query ? ` · 搜索「${this.query}」` : ''}`);
+        const parts = [`${page.total} 条公开卡片`];
+        if (this.query) parts.push(`搜索「${this.query}」`);
+        if (this.year) parts.push(String(this.year));
+        if (this.tag) parts.push(`#${this.tag}`);
+        this.statusEl.setText(parts.join(' · '));
         if (!all.length) {
             this.listEl.appendChild(el('p', 'abp-empty', this.plugin.getCards().length ? '没有匹配的卡片' : '卡片索引为空或尚未加载'));
             return;

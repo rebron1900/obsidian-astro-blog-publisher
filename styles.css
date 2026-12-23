@@ -480,3 +480,144 @@
     color: var(--text-muted);
     font-size: 0.78rem;
 }
+
+/* 可搜索多值输入（tags / places / albums） */
+.abp-value-input {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    align-items: center;
+    border: 1px solid var(--abp-border);
+    border-radius: 8px;
+    padding: 0.28rem 0.4rem;
+    background: var(--background-primary);
+}
+
+.abp-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+}
+
+.abp-chip-static {
+    cursor: default;
+    padding-right: 0.35rem;
+}
+
+.abp-chip-remove {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    padding: 0 0.15rem;
+    font-size: 0.85rem;
+    line-height: 1;
+    opacity: 0.7;
+}
+
+.abp-chip-remove:hover {
+    opacity: 1;
+}
+
+.abp-value-input-field {
+    flex: 1 1 8rem;
+    min-width: 6rem;
+    border: 0 !important;
+    background: transparent;
+    box-shadow: none !important;
+}
+
+.abp-suggest-list {
+    position: absolute;
+    top: calc(100% + 2px);
+    left: 0;
+    right: 0;
+    z-index: 40;
+    max-height: 200px;
+    overflow: auto;
+    border: 1px solid var(--abp-border);
+    border-radius: 8px;
+    background: var(--background-primary);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+
+.abp-suggest-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    border: 0;
+    background: transparent;
+    color: var(--text-normal);
+    padding: 0.35rem 0.55rem;
+    font-size: 0.8rem;
+    cursor: pointer;
+}
+
+.abp-suggest-item:hover,
+.abp-suggest-item.is-active {
+    background: var(--background-modifier-hover);
+}
+
+.abp-slug-row {
+    display: flex;
+    gap: 0.5rem;
+    align-items: baseline;
+    font-size: 0.8rem;
+    color: var(--abp-muted);
+    margin: -0.2rem 0 0.6rem;
+}
+
+.abp-slug-preview {
+    font-family: var(--font-monospace);
+    font-size: 0.78rem;
+    color: var(--text-normal);
+    word-break: break-all;
+}
+
+.abp-hint {
+    font-size: 0.75rem;
+    color: var(--abp-muted);
+    margin: 0.1rem 0 0.5rem;
+}
+
+/* 筛选区工具条与标签 */
+.abp-filters-head {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 0.35rem;
+}
+
+.abp-tag-tools {
+    display: flex;
+    gap: 0.4rem;
+    align-items: center;
+    margin: 0.25rem 0;
+}
+
+.abp-tag-tools input {
+    flex: 1 1 auto;
+}
+
+.abp-chip.is-empty {
+    opacity: 0.55;
+    border-style: dashed;
+}
+
+.abp-empty-inline {
+    font-size: 0.75rem;
+    color: var(--abp-muted);
+}
+
+/* 卡片选择器的联动筛选行 */
+.abp-card-filters {
+    display: flex;
+    gap: 0.5rem;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    margin-bottom: 0.6rem;
+}
+
+.abp-card-filter {
+    flex: 0 1 10rem;
+}

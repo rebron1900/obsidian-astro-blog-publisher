@@ -225,3 +225,86 @@ export function cardFallbackText(item: PickerCard | undefined, kind: CardKind, i
     if (item) return item.snippet ? `${item.title} — ${item.snippet}` : item.title;
     return `未找到公开卡片 ${cardKindLabel(kind)}：${id}`;
 }
+
+export interface CardPickerFilter {
+    kind: CardKind | 'all';
+    query: string;
+    year: string;
+    tag: string;
+}
+
+export interface CardPickerFacets {
+    kinds: Array<{ kind: CardKind | 'all'; count: number }>;
+    years: Array<{ value: string; count: number }>;
+    tags: Array<{ tag: string; count: number }>;
+    total: number;
+}
+
+const cardYear = (item: PickerCard): string => (/^(\d{4})/.exec(String(item.date ?? '')) || [])[1] || '';
+
+/**
+ * 卡片选择器的联动筛选：kind 计数随搜索词/年份/标签变化；
+ * 年份与标签只在当前 kind + 搜索词范围内统计（不跨类型乱混），并做留一法（排除自身已选项）。
+ */
+export function cardPickerFacets(items: PickerCard[], filter: CardPickerFilter): CardPickerFacets {
+    const kind = filter.kind && filter.kind !== 'all' ? filter.kind : 'all';
+    const query = String(filter.query ?? '').trim().toLowerCase();
+    const matchQuery = (item: PickerCard) => {
+        if (!query) return true;
+        return [item.title, item.snippet, ...(item.tags || [])].join(' ').toLowerCase().includes(query);
+    };
+    const inKind = (item: PickerCard) => kind === 'all' || item.kind === kind;
+    const matchesTag = (item: PickerCard) => !filter.tag || (item.tags || []).some((tag) => tag.toLowerCase() === filter.tag.toLowerCase());
+    const matchesYear = (item: PickerCard) => !filter.year || cardYear(item) === filter.year;
+
+    const kinds: Array<{ kind: CardKind | 'all'; count: number }> = [{ kind: 'all', count: 0 }];
+    for (const item of items) {
+        if (!matchQuery(item) || !matchesYear(item) || !matchesTag(item)) continue;
+        kinds[0].count += 1;
+    }
+    for (const cardKind of CARD_KINDS) {
+        const count = items.filter((item) => item.kind === cardKind && matchQuery(item) && matchesYear(item) && matchesTag(item)).length;
+        kinds.push({ kind: cardKind, count });
+    }
+
+    const yearCounts = new Map<string, number>();
+    for (const item of items) {
+        if (!inKind(item) || !matchQuery(item) || !matchesTag(item)) continue;
+        const year = cardYear(item);
+        if (year) yearCounts.set(year, (yearCounts.get(year) ?? 0) + 1);
+    }
+    const years = [...yearCounts.entries()]
+        .map(([value, count]) => ({ value, count }))
+        .sort((a, b) => b.value.localeCompare(a.value));
+    if (filter.year && !years.some((entry) => entry.value === filter.year)) years.unshift({ value: filter.year, count: 0 });
+
+    const tagCounts = new Map<string, { tag: string; count: number }>();
+    for (const item of items) {
+        if (!inKind(item) || !matchQuery(item) || !matchesYear(item)) continue;
+        for (const tag of new Set(item.tags || [])) {
+            if (!tag) continue;
+            const key = tag.toLowerCase();
+            const entry = tagCounts.get(key);
+            if (entry) entry.count += 1;
+            else tagCounts.set(key, { tag, count: 1 });
+        }
+    }
+    const tags = [...tagCounts.values()].sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh-CN'));
+    if (filter.tag && !tags.some((entry) => entry.tag.toLowerCase() === filter.tag.toLowerCase())) tags.push({ tag: filter.tag, count: 0 });
+
+    const total = items.filter((item) => inKind(item) && matchQuery(item) && matchesYear(item) && matchesTag(item)).length;
+    return { kinds, years, tags, total };
+}
+
+/** 按 kind / 搜索 / 年份 / 标签过滤卡片。 */
+export function filterCardsAdvanced(items: PickerCard[], filter: CardPickerFilter): PickerCard[] {
+    const kind = filter.kind && filter.kind !== 'all' ? filter.kind : 'all';
+    const query = String(filter.query ?? '').trim().toLowerCase();
+    return items.filter((item) => {
+        if (kind !== 'all' && item.kind !== kind) return false;
+        if (filter.year && cardYear(item) !== filter.year) return false;
+        if (filter.tag && !(item.tags || []).some((tag) => tag.toLowerCase() === filter.tag.toLowerCase())) return false;
+        if (!query) return true;
+        return [item.title, item.snippet, ...(item.tags || [])].join(' ').toLowerCase().includes(query);
+    });
+}

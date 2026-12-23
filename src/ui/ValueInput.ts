@@ -1,0 +1,160 @@
+/** 可搜索的多值输入：已选 Chip + 输入即筛的建议（不依赖 Obsidian API，便于单测/复用）。 */
+import { el, input } from './dom';
+
+export interface ValueInputOptions {
+    placeholder: string;
+    /** 候选值（高频在前）；每次打开建议列表时调用，便于跟着联动数据变化 */
+    suggestions: () => string[];
+    maxSuggestions?: number;
+    /** 是否过滤内部标记等无效值 */
+    validate?: (value: string) => boolean;
+}
+
+export class ValueInput {
+    readonly el: HTMLElement;
+    private readonly chipsEl: HTMLElement;
+    private readonly inputEl: HTMLInputElement;
+    private readonly listEl: HTMLElement;
+    private readonly values: string[] = [];
+    private readonly options: ValueInputOptions;
+    private highlight = -1;
+    private shown: string[] = [];
+
+    constructor(options: ValueInputOptions) {
+        this.options = options;
+        this.el = el('div', 'abp-value-input');
+        this.chipsEl = el('div', 'abp-chips');
+        this.el.appendChild(this.chipsEl);
+        this.inputEl = input(options.placeholder);
+        this.inputEl.classList.add('abp-value-input-field');
+        this.el.appendChild(this.inputEl);
+        this.listEl = el('div', 'abp-suggest-list');
+        this.listEl.style.display = 'none';
+        this.el.appendChild(this.listEl);
+
+        this.inputEl.addEventListener('input', () => this.refreshSuggestions());
+        this.inputEl.addEventListener('focus', () => this.refreshSuggestions());
+        this.inputEl.addEventListener('blur', () => window.setTimeout(() => this.hideSuggestions(), 120));
+        this.inputEl.addEventListener('keydown', (event) => this.onKeyDown(event));
+        this.renderChips();
+    }
+
+    getValues(): string[] {
+        return [...this.values];
+    }
+
+    setValues(values: string[]): void {
+        this.values.length = 0;
+        for (const value of values) this.addValue(value);
+        this.renderChips();
+    }
+
+    focus(): void {
+        this.inputEl.focus();
+    }
+
+    private addValue(raw: string): boolean {
+        const value = String(raw ?? '').trim();
+        if (!value) return false;
+        if (this.options.validate && !this.options.validate(value)) return false;
+        if (this.values.some((item) => item.toLowerCase() === value.toLowerCase())) return false;
+        this.values.push(value);
+        this.renderChips();
+        return true;
+    }
+
+    private removeValue(value: string): void {
+        const index = this.values.indexOf(value);
+        if (index >= 0) this.values.splice(index, 1);
+        this.renderChips();
+    }
+
+    private renderChips(): void {
+        while (this.chipsEl.firstChild) this.chipsEl.removeChild(this.chipsEl.firstChild);
+        for (const value of this.values) {
+            const chip = el('span', 'abp-chip abp-chip-static', value);
+            const remove = el('button', 'abp-chip-remove', '×');
+            remove.type = 'button';
+            remove.title = `移除 ${value}`;
+            remove.addEventListener('click', (event) => {
+                event.preventDefault();
+                this.removeValue(value);
+            });
+            chip.appendChild(remove);
+            this.chipsEl.appendChild(chip);
+        }
+    }
+
+    private candidates(): string[] {
+        const query = this.inputEl.value.trim().toLowerCase();
+        const selected = new Set(this.values.map((value) => value.toLowerCase()));
+        const pool = this.options.suggestions().filter((value) => !selected.has(value.toLowerCase()));
+        const matched = query ? pool.filter((value) => value.toLowerCase().includes(query)) : pool;
+        return matched.slice(0, Math.max(1, this.options.maxSuggestions ?? 8));
+    }
+
+    private refreshSuggestions(): void {
+        this.shown = this.candidates();
+        this.highlight = -1;
+        while (this.listEl.firstChild) this.listEl.removeChild(this.listEl.firstChild);
+        if (!this.shown.length) {
+            this.hideSuggestions();
+            return;
+        }
+        this.shown.forEach((value, index) => {
+            const item = el('button', 'abp-suggest-item', value);
+            item.type = 'button';
+            item.addEventListener('mousedown', (event) => {
+                // mousedown 先于 blur，避免输入框失焦后点不到
+                event.preventDefault();
+                this.commit(value);
+            });
+            item.dataset.index = String(index);
+            this.listEl.appendChild(item);
+        });
+        this.listEl.style.display = 'block';
+        this.updateHighlight();
+    }
+
+    private hideSuggestions(): void {
+        this.listEl.style.display = 'none';
+        this.highlight = -1;
+    }
+
+    private updateHighlight(): void {
+        [...this.listEl.children].forEach((child, index) => {
+            child.classList.toggle('is-active', index === this.highlight);
+        });
+    }
+
+    private commit(value: string): void {
+        if (this.addValue(value)) {
+            this.inputEl.value = '';
+            this.refreshSuggestions();
+        }
+    }
+
+    private onKeyDown(event: KeyboardEvent): void {
+        if (event.isComposing) return;
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            if (this.listEl.style.display === 'none') this.refreshSuggestions();
+            if (!this.shown.length) return;
+            event.preventDefault();
+            const delta = event.key === 'ArrowDown' ? 1 : -1;
+            this.highlight = (this.highlight + delta + this.shown.length) % this.shown.length;
+            this.updateHighlight();
+            return;
+        }
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            const picked = this.highlight >= 0 ? this.shown[this.highlight] : this.inputEl.value;
+            this.commit(picked);
+            return;
+        }
+        if (event.key === 'Backspace' && !this.inputEl.value && this.values.length) {
+            this.removeValue(this.values[this.values.length - 1]);
+            return;
+        }
+        if (event.key === 'Escape') this.hideSuggestions();
+    }
+}

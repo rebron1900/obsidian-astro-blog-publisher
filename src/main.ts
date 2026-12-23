@@ -13,6 +13,7 @@ import { parseShortcodeBlock } from './shortcodes';
 import { ShortcodeSuggest } from './suggest';
 import { INSERT_TEMPLATES, type InsertTemplateKey } from './templates';
 import { DEFAULT_SETTINGS, type AstroBlogSettings, type CardsPickerSnapshot, type PhotoData, type PickerCard } from './types';
+import { collectBlogMeta, type BlogMetaCounts } from './vault-meta';
 import { CardPickerModal } from './ui/CardPickerModal';
 import { CreateArticleModal } from './ui/CreateArticleModal';
 import { PhotosPickerModal } from './ui/PhotosPickerModal';
@@ -57,6 +58,9 @@ export default class AstroBlogPublisherPlugin extends Plugin {
     private cache!: TextCache;
     private cardsLoading: Promise<void> | null = null;
     private photosLoading: Promise<void> | null = null;
+    private blogMeta: BlogMetaCounts = { tags: [], places: [], albums: [] };
+    private blogMetaAt = 0;
+    private blogMetaLoading: Promise<BlogMetaCounts> | null = null;
 
     async onload(): Promise<void> {
         await this.loadSettings();
@@ -246,6 +250,34 @@ export default class AstroBlogPublisherPlugin extends Plugin {
 
     getPhotoLoadError(): string {
         return this.photoError;
+    }
+
+    /** 已缓存的 55-Blog frontmatter 候选（标签/地点/相册），供弹窗建议使用。 */
+    getBlogMeta(): BlogMetaCounts {
+        return this.blogMeta;
+    }
+
+    /** 轻量扫描 55-Blog/**\/*.md 的 frontmatter；默认 60s 内复用缓存，避免每次开弹窗都全库读。 */
+    async ensureBlogMeta(maxAgeMs = 60_000): Promise<BlogMetaCounts> {
+        if (this.blogMetaAt && Date.now() - this.blogMetaAt < maxAgeMs) return this.blogMeta;
+        if (this.blogMetaLoading) return this.blogMetaLoading;
+        this.blogMetaLoading = (async () => {
+            const documents: string[] = [];
+            const files = this.app.vault.getMarkdownFiles().filter((file) => /(^|\/)55-Blog\//.test(file.path));
+            for (const file of files) {
+                try {
+                    documents.push(await this.app.vault.cachedRead(file));
+                } catch {
+                    // 单篇读失败就跳过，不影响其它候选
+                }
+            }
+            this.blogMeta = collectBlogMeta(documents);
+            this.blogMetaAt = Date.now();
+            return this.blogMeta;
+        })().finally(() => {
+            this.blogMetaLoading = null;
+        });
+        return this.blogMetaLoading;
     }
 
     async ensureCardsLoaded(): Promise<void> {
