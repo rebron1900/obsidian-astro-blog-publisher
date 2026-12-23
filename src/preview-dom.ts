@@ -2,6 +2,21 @@
 import { sanitizeSafeUrl } from './security';
 import { hostOf, type PreviewModel } from './preview';
 
+/** 兼容 Obsidian 的 el.empty() 与标准 DOM（无 empty() 时也能清空）。 */
+export function clearElement(container: HTMLElement): void {
+    const legacy = container as unknown as { empty?: () => void };
+    if (typeof legacy.empty === 'function') {
+        legacy.empty();
+        return;
+    }
+    if (typeof container.replaceChildren === 'function') {
+        container.replaceChildren();
+        return;
+    }
+    while (container.firstChild) container.removeChild(container.firstChild);
+    container.textContent = '';
+}
+
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -45,7 +60,7 @@ function linkButton(href: string, text: string): HTMLElement | null {
 }
 
 export function renderPreviewModel(model: PreviewModel, container: HTMLElement): HTMLElement {
-    container.empty?.();
+    clearElement(container);
     container.classList.add('abp-preview');
     container.setAttribute('data-preview-type', model.type);
 

@@ -1,7 +1,7 @@
 {
   "id": "astro-blog-publisher",
   "name": "Astro Blog Publisher",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "minAppVersion": "1.5.0",
   "description": "PC 端 Obsidian 博客插件：文章模板、8 类时间线卡片、9 维照片/相册短代码与 Live Preview 预览。",
   "author": "筑成",

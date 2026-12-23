@@ -1,4 +1,4 @@
-import { editorLivePreviewField, MarkdownView, Notice, Plugin, requestUrl, type Editor, type MarkdownPostProcessorContext } from 'obsidian';
+import { editorLivePreviewField, MarkdownRenderChild, MarkdownView, Notice, Plugin, requestUrl, type Editor, type MarkdownPostProcessorContext } from 'obsidian';
 import { promises as fs } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { normalizeCardsIndex } from './cards';
@@ -7,9 +7,8 @@ import { loadJsonWithFallback, type HttpGet, type LocalTextReader } from './data
 import { createLivePreviewExtension, refreshLivePreviewEffect } from './live-preview';
 import { expandHome, resolveExternalFilePath } from './paths';
 import { loadPhotoData } from './photo-source';
-import { buildPreviewModel, type PreviewContext } from './preview';
-import { renderPreviewModel } from './preview-dom';
-import { parseShortcodeBlock } from './shortcodes';
+import type { PreviewContext } from './preview';
+import { createShortcodeRenderer, type ShortcodeRenderer } from './shortcode-render';
 import { ShortcodeSuggest } from './suggest';
 import { INSERT_TEMPLATES, type InsertTemplateKey } from './templates';
 import { DEFAULT_SETTINGS, type AstroBlogSettings, type CardsPickerSnapshot, type PhotoData, type PickerCard } from './types';
@@ -43,6 +42,26 @@ class DesktopTextCache implements TextCache {
         const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
         await fs.writeFile(tmp, content, 'utf8');
         await fs.rename(tmp, target);
+    }
+}
+
+/** 由短代码块处理器创建，交给 MarkdownRenderChild 管理刷新注册与卸载清理。 */
+class ShortcodeRenderChild extends MarkdownRenderChild {
+    constructor(
+        containerEl: HTMLElement,
+        private readonly renderer: ShortcodeRenderer,
+        private readonly registry: Set<() => void>
+    ) {
+        super(containerEl);
+    }
+
+    onload(): void {
+        this.registry.add(this.renderer.render);
+    }
+
+    onunload(): void {
+        this.registry.delete(this.renderer.render);
+        this.renderer.dispose();
     }
 }
 
@@ -176,26 +195,11 @@ export default class AstroBlogPublisherPlugin extends Plugin {
 
     private registerReadingView(): void {
         for (const language of ['gallery', 'photos', 'card', 'bookmark', 'embed', 'video']) {
-            this.registerMarkdownCodeBlockProcessor(language, (source, el, _ctx: MarkdownPostProcessorContext) => {
-                const parsed = parseShortcodeBlock(language, source);
-                const render = () => {
-                    if (!el.isConnected) {
-                        this.readingRenderers.delete(render);
-                        return;
-                    }
-                    el.classList.add('abp-reading-preview');
-                    if (!parsed) {
-                        el.textContent = '短代码无法解析，请检查字段格式。';
-                        return;
-                    }
-                    try {
-                        renderPreviewModel(buildPreviewModel(parsed, this.previewContext()), el);
-                    } catch (error) {
-                        el.textContent = `预览失败：${error instanceof Error ? error.message : String(error)}`;
-                    }
-                };
-                this.readingRenderers.add(render);
-                render();
+            this.registerMarkdownCodeBlockProcessor(language, (source, el, ctx: MarkdownPostProcessorContext) => {
+                const renderer = createShortcodeRenderer(language, source, el, () => this.previewContext());
+                ctx.addChild(new ShortcodeRenderChild(el, renderer, this.readingRenderers));
+                // 首帧无条件渲染：Obsidian 传入的 el 此刻可能尚未挂载（isConnected === false）。
+                renderer.render();
             });
         }
     }
