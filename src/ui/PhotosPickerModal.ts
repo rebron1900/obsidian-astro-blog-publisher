@@ -118,7 +118,7 @@ export class PhotosPickerModal extends Modal {
         head.appendChild(button('重置', () => this.resetFilters(), 'abp-btn abp-btn-ghost'));
         container.appendChild(head);
 
-        this.searchInput = input('搜索标题/描述/城市/相机/镜头/相册/标签…', this.filters.search);
+        this.searchInput = input('搜索标题 / 城市 / 相机…', this.filters.search);
         this.searchInput.addEventListener('input', () => {
             this.filters.search = this.searchInput.value;
             this.applyFilterChange();

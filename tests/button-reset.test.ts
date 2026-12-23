@@ -1,0 +1,100 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+/** 0.1.4 回归守卫：插件把 <button> 当照片卡片 / 卡片行 / chip 容器用，
+ * Obsidian 全局 button 规则（display:inline-flex; height:32px; white-space:nowrap）
+ * 会把它们压成扁横条。必须以 `.abp-modal button.abp-*` 提高优先级逐类覆盖。 */
+const css = readFileSync(fileURLToPath(new URL('../styles.css', import.meta.url)), 'utf8');
+const photosSrc = readFileSync(fileURLToPath(new URL('../src/ui/PhotosPickerModal.ts', import.meta.url)), 'utf8');
+
+function blocks(source: string): Map<string, string> {
+    const map = new Map<string, string>();
+    const cleaned = source.replace(/\/\*[\s\S]*?\*\//g, '');
+    const re = /([^{}]+)\{([^{}]*)\}/g;
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(cleaned))) {
+        const body = match[2];
+        for (const part of match[1].split(',')) {
+            const selector = part.trim().replace(/\s+/g, ' ');
+            if (selector) map.set(selector, body);
+        }
+    }
+    return map;
+}
+
+const rules = blocks(css);
+const body = (selector: string) => rules.get(selector) ?? '';
+
+describe('Obsidian 全局 button 样式污染（0.1.4 回归守卫）', () => {
+    it('照片卡片按钮纵向 flex 大图：覆盖 inline-flex / 32px 固定高度', () => {
+        const b = body('.abp-modal button.abp-photo-card');
+        expect(b).toContain('display: flex');
+        expect(b).toContain('flex-direction: column');
+        expect(b).toContain('align-items: stretch');
+        expect(b).toContain('justify-content: flex-start');
+        expect(b).toContain('width: 100%');
+        expect(b).toContain('height: auto');
+        expect(b).toContain('padding: 0');
+        expect(b).toContain('white-space: normal');
+        expect(b).toContain('box-shadow: none');
+        expect(b).toContain('overflow: hidden');
+    });
+
+    it('选中态修复环优先级高于 base reset', () => {
+        expect(body('.abp-modal button.abp-photo-card.is-selected')).toContain('box-shadow: 0 0 0 2px var(--abp-accent)');
+    });
+
+    it('缩略图 4:3 容器撑满卡片宽度、标题日期在图下方整行', () => {
+        const wrap = body('.abp-modal .abp-photo-img-wrap');
+        expect(wrap).toContain('aspect-ratio: 4 / 3');
+        expect(wrap).toContain('width: 100%');
+        expect(wrap).toContain('flex: 0 0 auto');
+        expect(body('.abp-photo-meta')).toContain('width: 100%');
+        expect(body('.abp-photo-title')).toContain('display: block');
+        expect(body('.abp-photo-sub')).toContain('white-space: nowrap');
+    });
+
+    it('卡片行按钮恢复横向排版与自适应高度', () => {
+        const b = body('.abp-modal button.abp-card-row');
+        expect(b).toContain('flex-direction: row');
+        expect(b).toContain('align-items: flex-start');
+        expect(b).toContain('width: 100%');
+        expect(b).toContain('height: auto');
+        expect(b).toContain('white-space: normal');
+        expect(b).toContain('box-shadow: none');
+        expect(body('.abp-card-row-body')).toContain('flex: 1 1 auto');
+        expect(body('.abp-modal button.abp-card-row.is-active')).toContain('box-shadow: var(--abp-lift)');
+    });
+
+    it('其余 button 类显式重置高度 / 行高 / box-shadow', () => {
+        expect(body('.abp-modal button.abp-btn')).toContain('height: auto');
+        expect(body('.abp-modal button.abp-chip')).toContain('height: auto');
+        expect(body('.abp-modal button.abp-quick-chip')).toContain('height: auto');
+        const suggest = body('.abp-modal button.abp-suggest-item');
+        expect(suggest).toContain('display: block');
+        expect(suggest).toContain('height: auto');
+        expect(suggest).toContain('white-space: normal');
+        const remove = body('.abp-modal button.abp-chip-remove');
+        expect(remove).toContain('height: auto');
+        expect(remove).toContain('min-height: 0');
+        expect(body('.abp-chip-remove')).toContain('height: auto');
+        expect(body('.abp-settings button.abp-status-refresh')).toContain('min-height: 26px');
+    });
+
+    it('重置 box-shadow 后仍保留键盘焦点环', () => {
+        expect(body('.abp-modal button.abp-btn:focus-visible')).toContain('box-shadow: var(--abp-focus-ring)');
+        expect(body('.abp-modal button.abp-chip:focus-visible')).toContain('box-shadow: var(--abp-focus-ring)');
+    });
+
+    it('标签区去掉内层滚动条（避免左栏内外双滚动）', () => {
+        const tagRow = body('.abp-tag-row');
+        expect(tagRow).not.toContain('max-height');
+        expect(tagRow).not.toContain('overflow');
+    });
+
+    it('照片选择器搜索占位文案精简', () => {
+        expect(photosSrc).toContain("'搜索标题 / 城市 / 相机…'");
+        expect(photosSrc).not.toContain('搜索标题/描述/城市');
+    });
+});
