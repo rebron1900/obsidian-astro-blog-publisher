@@ -1,6 +1,6 @@
 {
   "name": "obsidian-astro-blog-publisher",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "PC Obsidian plugin for astro-book Obsidian blog shortcodes, cards and photo albums",
   "main": "main.js",
   "scripts": {

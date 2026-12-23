@@ -93,6 +93,29 @@ describe('Obsidian 全局 button 样式污染（0.1.4 回归守卫）', () => {
         expect(tagRow).not.toContain('overflow');
     });
 
+    it('限高 flex 列容器内的卡片行不参与压缩（40 行超出一屏时走滚动而非压扁）', () => {
+        for (const selector of ['.abp-card-row', '.abp-modal button.abp-card-row']) {
+            const b = body(selector);
+            expect(b).toContain('flex: 0 0 auto');
+        }
+        expect(body('.abp-card-list > *')).toContain('flex: 0 0 auto');
+        expect(body('.abp-photos-filters > *')).toContain('flex: 0 0 auto');
+        expect(body('.abp-form-body > *')).toContain('flex: 0 0 auto');
+        expect(body('.abp-suggest-item')).toContain('flex: 0 0 auto');
+    });
+
+    it('Live Preview / 阅读视图 6 类短代码容器不溢出、图片与视频封面有合理比例', () => {
+        const live = body('.abp-live-widget');
+        expect(live).toContain('width: 100%');
+        expect(live).toContain('max-width: 100%');
+        expect(live).toContain('overflow: hidden');
+        expect(body('.abp-gallery')).toContain('minmax(min(120px, 100%), 1fr)');
+        expect(body('.abp-live-widget .abp-photo-img-wrap')).toContain('aspect-ratio: 4 / 3');
+        expect(body('.abp-video-poster-wrap')).toContain('aspect-ratio: 16 / 9');
+        expect(body('.abp-video-poster')).toContain('object-fit: cover');
+        expect(body('.abp-bookmark-body')).toContain('min-width: 0');
+    });
+
     it('照片选择器搜索占位文案精简', () => {
         expect(photosSrc).toContain("'搜索标题 / 城市 / 相机…'");
         expect(photosSrc).not.toContain('搜索标题/描述/城市');

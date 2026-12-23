@@ -1,10 +1,10 @@
-import { MarkdownView, Notice, Plugin, requestUrl, type Editor, type MarkdownPostProcessorContext } from 'obsidian';
+import { editorLivePreviewField, MarkdownView, Notice, Plugin, requestUrl, type Editor, type MarkdownPostProcessorContext } from 'obsidian';
 import { promises as fs } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { normalizeCardsIndex } from './cards';
 import type { TextCache } from './cache';
 import { loadJsonWithFallback, type HttpGet, type LocalTextReader } from './data-source';
-import { createLivePreviewExtension } from './live-preview';
+import { createLivePreviewExtension, refreshLivePreviewEffect } from './live-preview';
 import { expandHome, resolveExternalFilePath } from './paths';
 import { loadPhotoData } from './photo-source';
 import { buildPreviewModel, type PreviewContext } from './preview';
@@ -81,7 +81,16 @@ export default class AstroBlogPublisherPlugin extends Plugin {
         this.registerEditorExtension(
             createLivePreviewExtension({
                 getPreviewContext: () => this.previewContext(),
-                getVersion: () => this.dataVersion
+                getVersion: () => this.dataVersion,
+                isLivePreviewEnabled: (state) => {
+                    try {
+                        const field = editorLivePreviewField as typeof editorLivePreviewField | undefined;
+                        if (!field) return true;
+                        return Boolean(state.field(field, false));
+                    } catch {
+                        return true;
+                    }
+                }
             })
         );
         this.registerEditorSuggest(new ShortcodeSuggest(this));
@@ -435,7 +444,11 @@ export default class AstroBlogPublisherPlugin extends Plugin {
             const view = leaf.view;
             if (!(view instanceof MarkdownView)) return;
             const cm = (view.editor as unknown as { cm?: { dispatch: (spec: unknown) => void } }).cm;
-            cm?.dispatch({});
+            try {
+                cm?.dispatch({ effects: refreshLivePreviewEffect.of(null) });
+            } catch {
+                // 编辑器销毁竞态或不可用时不阻断数据加载。
+            }
         });
     }
 }
