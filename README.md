@@ -91,7 +91,7 @@ photo-api 的 `/public-manifest` 在生产环境要求 `X-Sync-Token`（对应�
 | 命令 | 作用 |
 | --- | --- |
 | 新建博客文章（Frontmatter 模板） | 输入中文标题，自动生成 ASCII slug、东八区 `published_at`、`status: draft`、tags/places/albums/fullwidth 等字段；默认写入 `55-Blog/YYYY/标题.md`（无该目录时写到当前笔记目录）。 |
-| 插入 gallery 多图 | 生成 ` ```gallery ` 静态多图块。 |
+| 插入 gallery 多图 | 打开照片选择器「照片」标签（选 2+ 张输出 `gallery` 多图，底部可填介绍；选 1 张输出单图）。 |
 | 插入 photos 相册（模板） | 生成空的 ` ```photos ` 块。 |
 | 插入 card 卡片（模板） | 生成空的 ` ```card ` 块。 |
 | 插入 bookmark 书签 / embed 嵌入 / video 视频 | 对应的静态块模板。 |
@@ -101,14 +101,15 @@ photo-api 的 `/public-manifest` 在生产环境要求 `X-Sync-Token`（对应�
 | 打开照片/动态相册选择器 | 从 photo-api 公开清单做 9 维筛选、多选，插入动态或锁定 `photos` 块。 |
 | 刷新公开卡片与照片数据 | 重新拉取；失败保留旧缓存并提示。 |
 
-编辑器右键菜单也提供“插入公开卡片… / 插入照片/相册… / 插入 gallery 多图 / 新建博客文章模板”。
+编辑器右键菜单也提供“插入公开卡片… / 插入照片/相册… / 插入 gallery 多图… / 新建博客文章模板”。
+选择器弹窗底部「相册介绍（可选）」输入框可手写介绍，点「填入相册简介」会按当前筛选相册（或已选照片所属相册）带出相册简介再编辑；编辑已有块时自动回填原介绍，清空保存会移除旧介绍。
 在空行或空格后输入 `/` 会出现快捷建议（可选入口，不替代命令面板）。
 
 ## 四、短代码语法（与一期 T5 对齐）
 
-- `gallery`：每行 `图片地址 | 说明`。
-- `photos` 动态：`search`、`album`、`year`、`camera`、`lens`、`focal`、`rating`、`tags`、`tagMode`（`or`/`and`）、`sort`（`newest`/`oldest`）、`limit`。
-- `photos` 锁定：只写 `ids: ["ph_xxx", "ph_yyy"]`，站点构建时按给定顺序展示。
+- `gallery`：每行 `图片地址 | 说明`；介绍写在代码块后紧跟的斜体行 `*介绍文字*`（站点自动折叠为 `<figcaption>` 图注）。
+- `photos` 动态：`search`、`album`、`year`、`camera`、`lens`、`focal`、`rating`、`tags`、`tagMode`（`or`/`and`）、`sort`（`newest`/`oldest`）、`limit`、可选 `caption`（相册介绍，显示在胶片卡片底部 `<figcaption>`）。
+- `photos` 锁定：写 `ids: ["ph_xxx", "ph_yyy"]`，站点构建时按给定顺序展示；填了介绍时附 `caption: "..."`。未填介绍不会自动带出相册简介，也兼容代码块后手写 `*介绍*` 行。
 - `card`：`kind`（post/memo/neodb/strava/reading/media/health/music）、`id`、可选 `fallback`。
 - `bookmark`：`url/title/description/author/publisher/icon/thumbnail`。
 - `embed`：`src`、可选 `title`；`video`：`src/poster/width/height`。

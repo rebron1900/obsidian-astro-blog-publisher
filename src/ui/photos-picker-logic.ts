@@ -6,9 +6,9 @@
  * - Gallery 编辑态按 URL 反查公开照片，供原块预勾选。
  */
 import { sanitizeSafeUrl } from '../security';
-import { serializeGallery, serializePhotos } from '../shortcodes';
+import { serializeGallery, serializePhotos, wrapItalicCaption } from '../shortcodes';
 import type { GalleryImage } from '../shortcodes';
-import type { PhotoFilters, PhotoItem, PhotosBlockParams } from '../types';
+import type { PhotoAlbum, PhotoFilters, PhotoItem, PhotosBlockParams } from '../types';
 
 export const PHOTOS_PAGE_SIZE = 24;
 export type PickerMode = 'album' | 'photo';
@@ -132,23 +132,58 @@ export interface PickerOutputInput {
     sortOrder: PhotoSortOrder;
     allPhotos: PhotoItem[];
     selectedIds: Iterable<string>;
+    /** 相册介绍（可选）：动态/锁定写 caption 参数；Gallery / 单图写围栏后 *介绍* 行 */
+    caption?: string;
 }
 
 /** 主按钮唯一输出：相册模式（动态 / 锁定）与照片模式（单图 / Gallery）。 */
 export function buildPhotosPickerOutput(input: PickerOutputInput): string {
     const selected = orderedSelectedPhotos(input.allPhotos, input.selectedIds);
+    const caption = String(input.caption ?? '').replace(/\s+/g, ' ').trim();
     if (input.mode === 'album') {
-        if (selected.length) return serializePhotos({}, selected.map((photo) => photo.id));
-        return serializePhotos(paramsFromPicker(input.filters, input.limit, input.sortOrder));
+        if (selected.length) return serializePhotos(caption ? { caption } : {}, selected.map((photo) => photo.id));
+        return serializePhotos({ ...paramsFromPicker(input.filters, input.limit, input.sortOrder), ...(caption ? { caption } : {}) });
     }
     if (!selected.length) throw new Error('请先选择照片');
-    if (selected.length === 1) return buildSingleImageMarkdown(selected[0]);
+    if (selected.length === 1) {
+        const single = buildSingleImageMarkdown(selected[0]);
+        const italic = wrapItalicCaption(caption);
+        return italic ? `${single}\n\n${italic}` : single;
+    }
     return serializeGallery(
         selected.map((photo) => ({
             src: photo.originalUrl || photo.thumbUrl,
             alt: photo.title || photo.caption || ''
-        }))
+        })),
+        caption
     );
+}
+
+/** 「填入相册简介」目标相册：优先当前筛选选中的相册 slug，其次已勾选照片里最集中的相册。 */
+export function resolveAlbumForDescription(
+    albums: PhotoAlbum[],
+    filters: PhotoFilters,
+    selectedPhotos: PhotoItem[]
+): PhotoAlbum | null {
+    const wantedSlug = String(filters.album || '').trim();
+    if (wantedSlug) {
+        return albums.find((album) => album.slug === wantedSlug || album.title === wantedSlug) || null;
+    }
+    const tally = new Map<string, number>();
+    for (const photo of selectedPhotos) {
+        const keys = photo.albumSlugs?.length ? photo.albumSlugs : photo.albumIds || [];
+        for (const key of keys) tally.set(key, (tally.get(key) || 0) + 1);
+    }
+    let bestKey = '';
+    let bestCount = 0;
+    for (const [key, count] of tally) {
+        if (count > bestCount) {
+            bestCount = count;
+            bestKey = key;
+        }
+    }
+    if (!bestKey) return null;
+    return albums.find((album) => album.slug === bestKey || album.id === bestKey) || null;
 }
 
 /** 编辑现成 gallery 块：按 originalUrl / thumbUrl 匹配公开照片，统计未匹配的外链图。 */

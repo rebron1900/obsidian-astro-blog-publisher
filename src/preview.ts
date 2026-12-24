@@ -23,6 +23,7 @@ export interface PhotosPreviewModel {
     summary: string;
     ratingsAvailable: boolean;
     warning?: string;
+    caption?: string;
 }
 
 export interface CardPreviewModel {
@@ -89,7 +90,8 @@ export function buildPreviewModel(parsed: ParsedShortcode, context: PreviewConte
             locked: result.locked,
             summary: filterSummary(parsed.params),
             ratingsAvailable: result.ratingsAvailable,
-            warning: result.warning
+            warning: result.warning,
+            caption: parsed.params.caption || undefined
         };
     }
     if (parsed.lang === 'card') {

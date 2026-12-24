@@ -115,6 +115,7 @@ export function renderPreviewModel(model: PreviewModel, container: HTMLElement, 
         }
         container.appendChild(grid);
         if (!model.photos.length) container.appendChild(el('p', 'abp-empty', '没有符合条件的公开照片'));
+        if (model.caption) container.appendChild(el('p', 'abp-photos-caption', model.caption));
         return container;
     }
 

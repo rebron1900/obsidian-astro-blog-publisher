@@ -41,13 +41,24 @@ export function fence(lang: ShortcodeLang, body: string): string {
     return '```' + lang + '\n' + body.replace(/\s+$/, '') + '\n```';
 }
 
+/** 相册介绍压平为单行文本（去掉换行与首尾空白）。 */
+export function cleanCaptionText(value: unknown): string {
+    return String(value ?? '').replace(/\s+/g, ' ').trim();
+}
+
+/** 生成围栏后紧跟的斜体图注段落 `*介绍*`（转义内部反斜杠与星号，避免提前闭合斜体）。 */
+export function wrapItalicCaption(caption: unknown): string {
+    const text = cleanCaptionText(caption).replace(/\\/g, '\\\\').replace(/\*/g, '\\*');
+    return text ? `*${text}*` : '';
+}
+
 export interface GalleryImage {
     src: string;
     alt?: string;
 }
 
-/** 生成 gallery 块；不安全 URL 会被拒绝（抛错）。 */
-export function serializeGallery(images: GalleryImage[]): string {
+/** 生成 gallery 块；不安全 URL 会被拒绝（抛错）。可选介绍写为块后 `*介绍*` 行（站点自动折叠为图注）。 */
+export function serializeGallery(images: GalleryImage[], caption?: string): string {
     const lines: string[] = [];
     for (const image of images) {
         const src = sanitizeSafeUrl(image.src);
@@ -56,17 +67,23 @@ export function serializeGallery(images: GalleryImage[]): string {
         lines.push(alt ? `${src} | ${alt}` : src);
     }
     if (!lines.length) throw new Error('gallery 至少需要一张图片');
-    return fence('gallery', lines.join('\n'));
+    const block = fence('gallery', lines.join('\n'));
+    const italic = wrapItalicCaption(caption);
+    return italic ? `${block}\n\n${italic}` : block;
 }
 
 const PHOTO_STRING_KEYS = ['search', 'album', 'year', 'camera', 'lens', 'focal', 'rating'] as const;
 const PHOTO_KEYS_ORDER = ['search', 'album', 'year', 'camera', 'lens', 'focal', 'rating', 'tags', 'tagMode', 'sort', 'limit'] as const;
 
-/** 生成 photos 块；locked 模式只输出 ids。 */
+/** 生成 photos 块；locked 模式只输出 ids（若填了介绍则同时保留 caption）。 */
 export function serializePhotos(params: PhotosBlockParams, lockedIds?: string[]): string {
+    const caption = cleanCaptionText(params.caption);
+    if (caption.length > 500) throw new Error('photos caption 长度不能超过 500 字');
     const ids = (lockedIds ?? params.ids ?? []).map((id) => String(id).trim()).filter(Boolean);
     if (ids.length) {
-        return fence('photos', yamlLine('ids', [...new Set(ids)]));
+        const lockedLines = [yamlLine('ids', [...new Set(ids)])];
+        if (caption) lockedLines.push(yamlLine('caption', caption));
+        return fence('photos', lockedLines.join('\n'));
     }
     const lines: string[] = [];
     for (const key of PHOTO_KEYS_ORDER) {
@@ -94,6 +111,7 @@ export function serializePhotos(params: PhotosBlockParams, lockedIds?: string[])
         const value = params[key as keyof PhotosBlockParams];
         if (typeof value === 'string' && value.trim()) lines.push(yamlLine(key, value.trim()));
     }
+    if (caption) lines.push(yamlLine('caption', caption));
     return fence('photos', lines.join('\n'));
 }
 
@@ -363,6 +381,8 @@ export function parseShortcodeBlock(lang: string, body: string): ParsedShortcode
         }
         if (params.sort && params.sort !== 'oldest' && params.sort !== 'newest') delete (params as { sort?: string }).sort;
         if (params.tagMode && params.tagMode !== 'and' && params.tagMode !== 'or') params.tagMode = 'or';
+        const rawCaption = cleanCaptionText(raw.caption);
+        if (rawCaption) params.caption = rawCaption;
         return { lang: 'photos', params, locked: Boolean(params.ids?.length) };
     }
     if (name === 'card') {

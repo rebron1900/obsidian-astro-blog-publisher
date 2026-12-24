@@ -12,6 +12,7 @@ import {
     matchGallerySelection,
     orderedSelectedPhotos,
     paginateItems,
+    resolveAlbumForDescription,
     PHOTOS_PAGE_SIZE,
     type PickerMode
 } from './photos-picker-logic';
@@ -30,10 +31,14 @@ export interface PhotosPickerEdit {
     ids?: string[];
     /** 原 gallery 块的图片清单。 */
     gallery?: GalleryImage[];
+    /** 原块介绍（photos 的 caption 参数或块后 *介绍* 行）。 */
+    caption?: string;
 }
 
 export interface PhotosPickerModalOptions {
     edit?: PhotosPickerEdit;
+    /** 新建态初始标签（如从「插入 gallery 多图」入口进入 photo 标签）。 */
+    initialMode?: PickerMode;
     /** 提交回调（编辑态由 main.ts 传入，负责围栏校验与原地替换）；抛错则保留弹窗并提示。 */
     onSubmit?: (text: string) => void;
 }
@@ -55,6 +60,8 @@ export class PhotosPickerModal extends Modal {
     private resultsEl!: HTMLElement;
     private pagerEl!: HTMLElement;
     private footerEl!: HTMLElement;
+    private captionInput!: HTMLInputElement;
+    private caption: string;
     private searchInput!: HTMLInputElement;
     private tagRow!: HTMLElement;
     private tagSearch!: HTMLInputElement;
@@ -82,7 +89,9 @@ export class PhotosPickerModal extends Modal {
         this.options = options;
         this.isEdit = Boolean(options.edit);
         this.limit = Math.max(1, Math.min(500, plugin.settings.defaultLimit || 12));
+        this.caption = String(options.edit?.caption ?? options.edit?.params?.caption ?? '').replace(/\s+/g, ' ').trim();
         const edit = options.edit;
+        if (!edit && options.initialMode) this.mode = options.initialMode;
         if (edit) {
             this.mode = edit.mode;
             if (edit.mode === 'album') {
@@ -120,6 +129,8 @@ export class PhotosPickerModal extends Modal {
         this.renderModeSwitch();
         this.bodyEl = el('div', 'abp-photos-layout');
         this.contentEl.appendChild(this.bodyEl);
+        // 介绍栏独立于筛选 body，筛选重绘时不会丢失焦点或输入值
+        this.contentEl.appendChild(this.buildCaptionBar());
         this.footerEl = el('div', 'abp-photos-footer');
         this.contentEl.appendChild(this.footerEl);
         void this.plugin.ensurePhotosLoaded().then(() => this.rebuild());
@@ -453,6 +464,37 @@ export class PhotosPickerModal extends Modal {
         this.applyFilterChange();
     }
 
+    private buildCaptionBar(): HTMLElement {
+        const bar = el('div', 'abp-photos-caption-bar');
+        bar.setAttribute('data-caption-bar', 'true');
+        const row = el('div', 'abp-photos-caption-row');
+        this.captionInput = input('相册介绍（可选）：动态相册写入 caption 参数，普通多图/单图写入图注行；留空不显示', this.caption);
+        this.captionInput.setAttribute('data-album-caption', 'true');
+        this.captionInput.addEventListener('input', () => {
+            this.caption = this.captionInput.value;
+        });
+        row.appendChild(label('相册介绍', this.captionInput));
+        row.appendChild(button('填入相册简介', () => {
+            const data = this.plugin.getPhotoData();
+            const photos = data?.manifest.photos || [];
+            const album = resolveAlbumForDescription(data?.manifest.albums || [], this.filters, orderedSelectedPhotos(photos, this.selected));
+            if (!album) {
+                new Notice('请先选择「相册」筛选，或点选属于同一相册的照片后再填入简介');
+                return;
+            }
+            const desc = String(album.description || '').replace(/\s+/g, ' ').trim();
+            if (!desc) {
+                new Notice(`相册「${album.title}」还没有简介，可先在相册后台补充或手动输入`);
+                return;
+            }
+            this.caption = desc;
+            this.captionInput.value = desc;
+            new Notice(`已填入「${album.title}」的简介，可继续修改`);
+        }, 'abp-btn abp-btn-ghost abp-caption-fill-btn'));
+        bar.appendChild(row);
+        return bar;
+    }
+
     private buildFooter(): void {
         clear(this.footerEl);
         const info = el('span', 'abp-status');
@@ -481,7 +523,8 @@ export class PhotosPickerModal extends Modal {
                 limit: this.limit,
                 sortOrder: this.sortOrder,
                 allPhotos: data?.manifest.photos || [],
-                selectedIds: this.selected
+                selectedIds: this.selected,
+                caption: this.caption
             });
             if (this.options.onSubmit) this.options.onSubmit(output);
             else this.plugin.insertText(output);

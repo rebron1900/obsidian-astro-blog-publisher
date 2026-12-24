@@ -2,7 +2,7 @@ import { editorLivePreviewField, MarkdownRenderChild, MarkdownView, Notice, Plug
 import { promises as fs } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { normalizeCardsIndex } from './cards';
-import { computeBlockReplacement } from './block-replace';
+import { computeBlockReplacement, computeBlockWithCaptionReplacement } from './block-replace';
 import type { TextCache } from './cache';
 import { loadJsonWithFallback, type HttpGet, type LocalTextReader } from './data-source';
 import { createLivePreviewExtension, refreshLivePreviewEffect } from './live-preview';
@@ -18,6 +18,7 @@ import { collectBlogMeta, type BlogMetaCounts } from './vault-meta';
 import { CardPickerModal } from './ui/CardPickerModal';
 import { CreateArticleModal } from './ui/CreateArticleModal';
 import { PhotosPickerModal } from './ui/PhotosPickerModal';
+import type { PickerMode } from './ui/photos-picker-logic';
 import { AstroBlogSettingTab } from './ui/SettingsTab';
 import type { DataSourceKind, DataStatusInput } from './ui/ui-logic';
 
@@ -149,6 +150,11 @@ export default class AstroBlogPublisherPlugin extends Plugin {
             { id: 'insert-image-wide', name: '插入宽图（<!-- wide -->）/图注', key: 'imageWide' }
         ];
         for (const item of inserts) {
+            if (item.key === 'gallery') {
+                // gallery 多图走选择器弹窗（照片标签选多张 + 介绍输入），不再只给裸模板
+                this.addCommand({ id: item.id, name: item.name, callback: () => this.openPhotosPicker('photo') });
+                continue;
+            }
             this.addCommand({ id: item.id, name: item.name, editorCallback: (editor) => this.insertText(INSERT_TEMPLATES[item.key], editor) });
         }
         this.addCommand({ id: 'open-card-picker', name: '打开 8 类时间线卡片选择器', callback: () => this.openCardPicker() });
@@ -181,9 +187,9 @@ export default class AstroBlogPublisherPlugin extends Plugin {
                 );
                 menu.addItem((item) =>
                     item
-                        .setTitle('插入 gallery 多图')
+                        .setTitle('插入 gallery 多图…')
                         .setIcon('images')
-                        .onClick(() => this.insertText(INSERT_TEMPLATES.gallery))
+                        .onClick(() => this.openPhotosPicker('photo'))
                 );
                 menu.addItem((item) =>
                     item
@@ -224,15 +230,18 @@ export default class AstroBlogPublisherPlugin extends Plugin {
         }
         if (parsed.lang === 'photos') {
             const ids = parsed.params.ids?.length ? parsed.params.ids : undefined;
+            const range = computeBlockWithCaptionReplacement(ctx.getSectionInfo(el), 'photos');
+            const caption = parsed.params.caption || (range.ok ? range.existingCaption : undefined);
             new PhotosPickerModal(this.app, this, {
-                edit: ids ? { mode: 'album', ids } : { mode: 'album', params: parsed.params },
+                edit: ids ? { mode: 'album', ids, caption } : { mode: 'album', params: parsed.params, caption },
                 onSubmit
             }).open();
             return;
         }
         if (parsed.lang === 'gallery') {
+            const range = computeBlockWithCaptionReplacement(ctx.getSectionInfo(el), 'gallery');
             new PhotosPickerModal(this.app, this, {
-                edit: { mode: 'photo', gallery: parsed.images },
+                edit: { mode: 'photo', gallery: parsed.images, caption: range.ok ? range.existingCaption : undefined },
                 onSubmit
             }).open();
         }
@@ -253,7 +262,10 @@ export default class AstroBlogPublisherPlugin extends Plugin {
     }
 
     private replaceBlockText(language: string, el: HTMLElement, ctx: MarkdownPostProcessorContext, text: string): void {
-        const result = computeBlockReplacement(ctx.getSectionInfo(el), language);
+        const info = ctx.getSectionInfo(el);
+        const result = language === 'photos' || language === 'gallery'
+            ? computeBlockWithCaptionReplacement(info, language)
+            : computeBlockReplacement(info, language);
         if (!result.ok) throw new Error(result.error);
         const editor = this.editorForSourcePath(ctx.sourcePath);
         if (!editor) throw new Error('请在可编辑的 Markdown 视图中修改此代码块');
@@ -281,8 +293,8 @@ export default class AstroBlogPublisherPlugin extends Plugin {
         new CardPickerModal(this.app, this).open();
     }
 
-    openPhotosPicker(): void {
-        new PhotosPickerModal(this.app, this).open();
+    openPhotosPicker(initialMode?: PickerMode): void {
+        new PhotosPickerModal(this.app, this, initialMode ? { initialMode } : {}).open();
     }
 
     private async httpGet(url: string, timeoutMs: number, headers?: Record<string, string>): Promise<{ status: number; text: string }> {

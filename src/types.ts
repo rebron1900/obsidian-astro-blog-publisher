@@ -108,6 +108,7 @@ export interface PhotosBlockParams extends Partial<PhotoFilters> {
     ids?: string[];
     limit?: number;
     sort?: PhotoSort;
+    caption?: string;
 }
 
 export interface PhotoData {

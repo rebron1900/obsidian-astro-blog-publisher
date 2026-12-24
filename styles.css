@@ -1579,3 +1579,37 @@
         grid-template-columns: minmax(0, 1fr);
     }
 }
+
+/* 相册介绍输入栏（动态 caption 参数 / 普通多图斜体图注行） */
+.abp-photos-caption-bar {
+    margin-top: 0.75rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--abp-border-color);
+}
+
+.abp-photos-caption-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 0.6rem;
+}
+
+.abp-photos-caption-row .abp-field {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+}
+
+.abp-photos-caption-row .abp-caption-fill-btn {
+    flex: 0 0 auto;
+    margin-bottom: 1px;
+}
+
+/* 预览中的介绍：对齐站点 figcaption（居中、小一号、弱化文字色） */
+.abp-preview .abp-photos-caption {
+    margin: 0.45rem 0 0;
+    text-align: center;
+    font-size: 0.75rem;
+    line-height: 1.5;
+    font-style: normal;
+    color: var(--text-muted);
+}

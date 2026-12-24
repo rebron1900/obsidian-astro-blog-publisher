@@ -53,3 +53,39 @@ export function computeBlockReplacement(
         to: { line: lineEnd, ch: lines[lineEnd].length }
     };
 }
+
+export type BlockWithCaptionResult =
+    | {
+        ok: true;
+        from: ReplacementPosition;
+        to: ReplacementPosition;
+        /** 代码块后紧跟的 `*介绍*` 行里的文字（若有，编辑弹窗用于回填） */
+        existingCaption?: string;
+    }
+    | { ok: false; error: string };
+
+/**
+ * 在 computeBlockReplacement 基础上，把代码块后紧跟（或隔一个空行）的 `*介绍*` 行纳入替换范围：
+ * 编辑提交后新文本自带最新介绍，旧斜体行不会残留成重复图注；清空介绍提交也会一并移除旧图注。
+ */
+export function computeBlockWithCaptionReplacement(
+    info: SectionInfoLike | null | undefined,
+    language: string
+): BlockWithCaptionResult {
+    const base = computeBlockReplacement(info, language);
+    if (!base.ok) return { ok: false, error: base.error };
+    const lines = String(info!.text).split('\n');
+    const lineEnd = base.to.line;
+    const isBlank = (idx: number) => idx < lines.length && lines[idx].trim() === '';
+    const candidateIdx = isBlank(lineEnd + 1) && !isBlank(lineEnd + 2) ? lineEnd + 2 : lineEnd + 1;
+    const lineText = candidateIdx < lines.length ? lines[candidateIdx].trim() : '';
+    const match = lineText.match(/^\*([^*]+)\*$/);
+    if (!match || !match[1].trim()) return base;
+    const unescaped = match[1].replace(/\\\*/g, '*').replace(/\\\\/g, '\\').trim();
+    return {
+        ok: true,
+        from: base.from,
+        to: { line: candidateIdx, ch: lines[candidateIdx].length },
+        existingCaption: unescaped || undefined
+    };
+}
