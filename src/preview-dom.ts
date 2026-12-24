@@ -1,6 +1,15 @@
 /** 将预览模型渲染为安全 DOM（完全使用 createElement/textContent，不拼 innerHTML）。 */
 import { sanitizeSafeUrl } from './security';
-import { hostOf, type PreviewModel } from './preview';
+import {
+    chunkGalleryPreviewRows,
+    hostOf,
+    photoMetaText,
+    reelCounterText,
+    shouldShowPhotosMore,
+    type PhotosPreviewModel,
+    type PreviewModel,
+    type PreviewPhotoItem
+} from './preview';
 
 /** 兼容 Obsidian 的 el.empty() 与标准 DOM（无 empty() 时也能清空）。 */
 export function clearElement(container: HTMLElement): void {
@@ -77,6 +86,83 @@ function previewEditButton(onEdit: () => void): HTMLButtonElement {
     return btn;
 }
 
+/** 胶片条内直接放 <img>（不经外层 wrap），保证透明按钮宽度等于图片实际宽度、左右不露黑边。 */
+function reelImg(src: string | undefined, alt: string, className: string): HTMLImageElement {
+    const img = el('img', className);
+    img.loading = 'lazy';
+    img.alt = alt;
+    const safe = sanitizeSafeUrl(src);
+    if (safe) img.src = safe;
+    return img;
+}
+
+function photoTitle(photo: PreviewPhotoItem): string {
+    return photo.title || photo.caption || '';
+}
+
+/** photos 预览：与站点 PhotosBlock 同构的胶片横卷卡；figcaption 在卡片框外底部（外层 figure 底部）。 */
+function renderPhotosFilmstrip(model: PhotosPreviewModel, container: HTMLElement): void {
+    const figure = el('figure', 'abp-photos-figure');
+    const card = el('div', 'abp-photos-card');
+    figure.appendChild(card);
+
+    if (model.photos.length > 0) {
+        const stage = el('div', 'abp-reel-stage');
+        const amb = reelImg(model.photos[0].thumbUrl, '', 'abp-reel-amb');
+        amb.setAttribute('aria-hidden', 'true');
+        const main = reelImg(model.photos[0].thumbUrl, photoTitle(model.photos[0]) || '照片', 'abp-reel-main');
+        stage.appendChild(amb);
+        stage.appendChild(main);
+
+        // 预览仅做静态样式还原（首帧即可，无切图 JS 交互）；「编辑」按钮仍由外层原生保留
+        stage.setAttribute('aria-label', `照片胶片舞台预览，共 ${model.photos.length} 张`);
+
+        const firstMeta = photoMetaText(model.photos[0]);
+        const bar = el('div', 'abp-reel-bar');
+        bar.appendChild(el('span', 'abp-reel-title', photoTitle(model.photos[0])));
+        const metaEl = el('span', 'abp-reel-meta');
+        metaEl.appendChild(el('span', 'abp-reel-headline', firstMeta));
+        metaEl.appendChild(el('span', 'abp-reel-count', reelCounterText(0, model.photos.length, Boolean(firstMeta))));
+        bar.appendChild(metaEl);
+
+        const strip = el('div', 'abp-reel-strip');
+        strip.setAttribute('aria-label', '照片胶片条');
+        model.photos.forEach((photo, index) => {
+            const thumb = el('div', index === 0 ? 'abp-reel-thumb is-active' : 'abp-reel-thumb');
+            thumb.title = photoTitle(photo) || `第 ${index + 1} 张`;
+            thumb.appendChild(reelImg(photo.thumbUrl, photoTitle(photo) || `第 ${index + 1} 张`, 'abp-reel-thumb-img'));
+            strip.appendChild(thumb);
+        });
+
+        if (shouldShowPhotosMore(model)) {
+            const lastPhoto = model.photos[model.photos.length - 1] || model.photos[0];
+            const more = el('div', 'abp-reel-more');
+            more.setAttribute('aria-label', `查看全部照片（共 ${model.total} 张）`);
+            const moreImg = reelImg(lastPhoto.thumbUrl, '', 'abp-reel-more-img');
+            moreImg.setAttribute('aria-hidden', 'true');
+            more.appendChild(moreImg);
+            more.appendChild(el('span', 'abp-reel-more-label', '查看全部 →'));
+            strip.appendChild(more);
+        }
+
+        card.appendChild(stage);
+        card.appendChild(bar);
+        card.appendChild(strip);
+    } else {
+        card.appendChild(el('p', 'abp-empty', '没有符合条件的公开照片'));
+    }
+
+    if (!model.ratingsAvailable || model.warning) {
+        card.appendChild(el('p', 'abp-reel-note', !model.ratingsAvailable ? '评分数据暂不可用：已降级为无评分筛选' : model.warning));
+    }
+
+    container.appendChild(figure);
+    // 介绍放在卡片框外底部（外层 figure 的直接子元素，位于卡片 div 之后）
+    if (model.caption) {
+        figure.appendChild(el('figcaption', 'abp-photos-caption', model.caption));
+    }
+}
+
 export function renderPreviewModel(model: PreviewModel, container: HTMLElement, options: PreviewRenderOptions = {}): HTMLElement {
     clearElement(container);
     container.classList.add('abp-preview');
@@ -86,36 +172,26 @@ export function renderPreviewModel(model: PreviewModel, container: HTMLElement, 
     }
 
     if (model.type === 'gallery') {
-        const grid = el('div', 'abp-gallery');
-        for (const image of model.images) {
-            grid.appendChild(imageWithFallback(image.src, image.alt || '图片', 'abp-gallery-img'));
+        const figure = el('figure', 'abp-gallery-figure');
+        const wrap = el('div', 'abp-gallery');
+        for (const row of chunkGalleryPreviewRows(model.images)) {
+            const rowEl = el('div', row.length === 1 ? 'abp-gallery-row abp-gallery-row--single' : 'abp-gallery-row');
+            for (const image of row) {
+                const item = el('div', 'abp-gallery-item');
+                item.appendChild(imageWithFallback(image.src, image.alt || '图片', 'abp-gallery-img'));
+                rowEl.appendChild(item);
+            }
+            wrap.appendChild(rowEl);
         }
-        container.appendChild(grid);
+        figure.appendChild(wrap);
+        container.appendChild(figure);
         if (!model.images.length) container.appendChild(el('p', 'abp-empty', 'gallery：没有可用图片'));
+        if (model.caption) figure.appendChild(el('figcaption', 'abp-gallery-caption', model.caption));
         return container;
     }
 
     if (model.type === 'photos') {
-        const header = el('div', 'abp-photos-head');
-        header.appendChild(badge(model.locked ? '已锁定' : '动态相册', model.locked ? 'is-locked' : 'is-dynamic'));
-        header.appendChild(el('span', 'abp-photos-summary', model.summary));
-        header.appendChild(el('span', 'abp-photos-count', `匹配 ${model.total} 张 · 预览 ${model.photos.length} 张`));
-        container.appendChild(header);
-        if (!model.ratingsAvailable) {
-            container.appendChild(el('p', 'abp-warning', '评分数据暂不可用：已降级为无评分筛选。'));
-        } else if (model.warning) {
-            container.appendChild(el('p', 'abp-warning', model.warning));
-        }
-        const grid = el('div', 'abp-photo-grid');
-        for (const photo of model.photos) {
-            const item = el('div', 'abp-photo-item');
-            item.appendChild(imageWithFallback(photo.thumbUrl, photo.title || '照片', 'abp-photo-img'));
-            if (photo.title) item.appendChild(el('span', 'abp-photo-title', photo.title));
-            grid.appendChild(item);
-        }
-        container.appendChild(grid);
-        if (!model.photos.length) container.appendChild(el('p', 'abp-empty', '没有符合条件的公开照片'));
-        if (model.caption) container.appendChild(el('p', 'abp-photos-caption', model.caption));
+        renderPhotosFilmstrip(model, container);
         return container;
     }
 

@@ -88,6 +88,7 @@ describe('弹窗宽度写在外壳 .modal 上（防右侧裁切）', () => {
         expect(btn).toContain('top: 0.45rem');
         expect(btn).toContain('right: 0.45rem');
         expect(rule('.abp-reading-preview .abp-card-head')).toContain('padding-right: 3.4rem');
-        expect(rule('.abp-reading-preview .abp-photos-head')).toContain('padding-right: 3.4rem');
+        // photos 预览已无顶部徽章栏，编辑按钮定位在卡片内右上角且不遮挡底部信息条
+        expect(rule('.abp-preview[data-preview-type="photos"] .abp-preview-edit-btn')).toContain('top: 0.85rem');
     });
 });

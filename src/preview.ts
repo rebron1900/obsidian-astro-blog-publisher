@@ -13,17 +13,80 @@ export interface PreviewContext {
 export interface GalleryPreviewModel {
     type: 'gallery';
     images: Array<{ src: string; alt?: string }>;
+    caption?: string;
+}
+
+export interface PreviewPhotoItem {
+    id: string;
+    thumbUrl: string;
+    originalUrl?: string;
+    title?: string;
+    caption?: string;
+    width?: number;
+    height?: number;
+    dateTaken?: string | null;
+    focalLength?: string;
+    fNumber?: number;
 }
 
 export interface PhotosPreviewModel {
     type: 'photos';
-    photos: Array<{ id: string; thumbUrl: string; title?: string; width?: number; height?: number }>;
+    photos: PreviewPhotoItem[];
     total: number;
     locked: boolean;
     summary: string;
     ratingsAvailable: boolean;
     warning?: string;
     caption?: string;
+}
+
+const pad2 = (n: number) => String(Math.max(0, n)).padStart(2, '0');
+
+/** 与站点一致：仅动态筛选且 total > 已展示照片数时，胶片条末尾才出现「查看全部」。 */
+export function shouldShowPhotosMore(model: Pick<PhotosPreviewModel, 'locked' | 'total' | 'photos'>): boolean {
+    return !model.locked && model.total > model.photos.length;
+}
+
+/** 与站点一致的底部信息：日期 MM-DD 与焦段/光圈（只展示真实存在的字段，不编造 EXIF）。 */
+export function photoMetaText(photo?: Pick<PreviewPhotoItem, 'dateTaken' | 'focalLength' | 'fNumber'> | null): string {
+    if (!photo) return '';
+    const raw = photo.dateTaken ? String(photo.dateTaken) : '';
+    const date = raw.length >= 10 ? raw.slice(5, 10) : '';
+    const exif = [
+        photo.focalLength ? String(photo.focalLength) : '',
+        typeof photo.fNumber === 'number' ? `f/${photo.fNumber}` : ''
+    ].filter(Boolean).join(' · ');
+    return [date, exif].filter(Boolean).join(' · ');
+}
+
+/** 计数位于 EXIF 信息之后：有 EXIF/日期时带前置 ` · ` 分隔。 */
+export function reelCounterText(index: number, length: number, hasMeta: boolean): string {
+    const counter = `${pad2(index + 1)} / ${pad2(length)}`;
+    return hasMeta ? ` · ${counter}` : counter;
+}
+
+/** 与站点 chunkGalleryRows 一致的等高行切分（防末行孤图）。 */
+export function chunkGalleryPreviewRows<T>(items: readonly T[], maxPerRow = 3): T[][] {
+    const size = Math.max(1, Math.floor(maxPerRow));
+    const rows: T[][] = [];
+    for (let i = 0; i < items.length; i += size) rows.push(items.slice(i, i + size));
+    const last = rows[rows.length - 1];
+    const prev = rows[rows.length - 2];
+    if (last && prev && last.length === 1 && prev.length === size) {
+        last.unshift(prev.pop() as T);
+    }
+    return rows;
+}
+
+/** 代码块后紧跟（或隔一个空行）的 `*介绍*` 行；与站点 block-captions 折叠规则对应。 */
+export function trailingItalicCaption(markdown: string, block: FencedBlock): string | undefined {
+    const lines = String(markdown ?? '').slice(block.end).split('\n');
+    const isBlank = (idx: number) => idx < lines.length && lines[idx].trim() === '';
+    const candidateIdx = isBlank(1) && !isBlank(2) ? 2 : 1;
+    const text = candidateIdx < lines.length ? lines[candidateIdx].trim() : '';
+    const match = text.match(/^\*([^*]+)\*$/);
+    if (!match || !match[1].trim()) return undefined;
+    return match[1].replace(/\\\*/g, '*').replace(/\\\\/g, '\\').trim() || undefined;
 }
 
 export interface CardPreviewModel {
@@ -85,7 +148,18 @@ export function buildPreviewModel(parsed: ParsedShortcode, context: PreviewConte
         const result = resolvePhotos(context.photoData, parsed.params);
         return {
             type: 'photos',
-            photos: result.photos.map((photo) => ({ id: photo.id, thumbUrl: photo.thumbUrl, title: photo.title, width: photo.width, height: photo.height })),
+            photos: result.photos.map((photo) => ({
+                id: photo.id,
+                thumbUrl: photo.thumbUrl,
+                originalUrl: photo.originalUrl,
+                title: photo.title,
+                caption: photo.caption,
+                width: photo.width,
+                height: photo.height,
+                dateTaken: photo.dateTaken ?? null,
+                focalLength: photo.exif?.focalLength,
+                fNumber: photo.exif?.fNumber
+            })),
             total: result.total,
             locked: result.locked,
             summary: filterSummary(parsed.params),
@@ -137,7 +211,12 @@ export interface PreviewBlock {
 export function collectPreviewBlocks(markdown: string, context: PreviewContext): PreviewBlock[] {
     return parseShortcodes(markdown).map(({ block, parsed }) => {
         const raw = markdown.slice(block.start, block.end);
-        return { block, model: buildPreviewModel(parsed, context), raw };
+        const model = buildPreviewModel(parsed, context);
+        if (model.type === 'photos' || model.type === 'gallery') {
+            const italic = trailingItalicCaption(markdown, block);
+            if (!model.caption && italic) model.caption = italic;
+        }
+        return { block, model, raw };
     });
 }
 

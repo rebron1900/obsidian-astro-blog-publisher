@@ -1352,19 +1352,28 @@
     padding-right: 3.4rem;
 }
 
-.abp-reading-preview .abp-photos-head {
-    padding-right: 3.4rem;
-}
-
 .abp-live-widget .abp-card-head {
     padding-right: 3.4rem;
 }
 
-.abp-live-widget .abp-photos-head {
-    padding-right: 3.4rem;
+/* photos / gallery 预览：外层预览框去框（透明无内边距），卡片框收进内部本体，图注才能落在卡片框外底部 */
+.abp-live-widget[data-preview-type="photos"],
+.abp-reading-preview[data-preview-type="photos"],
+.abp-live-widget[data-preview-type="gallery"],
+.abp-reading-preview[data-preview-type="gallery"] {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    overflow: visible;
 }
 
-/* gallery 预览没有标题行：顶部预留空间，编辑按钮不压住第一张图 */
+/* 编辑按钮保留在右上角卡片内沿，不遮挡舞台信息条 */
+.abp-preview[data-preview-type="photos"] .abp-preview-edit-btn {
+    top: 0.85rem;
+    right: 0.85rem;
+    z-index: 5;
+}
+
 .abp-reading-preview[data-preview-type="gallery"] .abp-gallery,
 .abp-live-widget[data-preview-type="gallery"] .abp-gallery {
     padding-top: 1.7rem;
@@ -1395,50 +1404,278 @@
     font-size: 0.75rem;
 }
 
+/* gallery 预览：对齐站点 Ghost 等高行（gap 0.4rem、10px 圆角、无卡片外框） */
+.abp-gallery-figure {
+    margin: 0.5rem 0;
+    padding: 0;
+    border: 0;
+    background: none;
+}
+
 .abp-gallery {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
-    gap: 0.45rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
     min-width: 0;
 }
 
-.abp-gallery-img-wrap {
+.abp-gallery-row {
+    display: flex;
+    align-items: stretch;
+    gap: 0.4rem;
+    height: 150px;
+}
+
+.abp-gallery-row--single {
+    height: auto;
+}
+
+.abp-gallery-item {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    border-radius: 10px;
+    background: var(--abp-surface);
+}
+
+.abp-gallery-row--single .abp-gallery-item {
+    flex: 0 0 100%;
+    background: transparent;
+}
+
+.abp-gallery-item .abp-gallery-img-wrap {
     width: 100%;
     min-width: 0;
-    border-radius: var(--abp-radius-sm);
+    height: 100%;
+    border-radius: 10px;
 }
 
-.abp-photos-head {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    flex-wrap: wrap;
-    margin-bottom: 0.45rem;
-    font-size: 0.78rem;
-}
-
-.abp-photos-summary,
-.abp-photos-count {
-    color: var(--abp-muted);
-    font-size: 0.76rem;
-}
-
-.abp-photo-item {
-    min-width: 0;
-}
-
-.abp-live-widget .abp-photo-grid,
-.abp-reading-preview .abp-photo-grid {
-    grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr));
-}
-
-.abp-live-widget .abp-photo-img-wrap,
-.abp-reading-preview .abp-photo-img-wrap {
+.abp-gallery-row .abp-gallery-img {
     display: block;
     width: 100%;
-    aspect-ratio: 4 / 3;
+    height: 100%;
+    margin: 0;
+    object-fit: cover;
+    border-radius: 10px;
+}
+
+.abp-gallery-row--single .abp-gallery-img {
+    height: auto;
+    max-height: 420px;
+    object-fit: contain;
+}
+
+.abp-gallery-caption {
+    margin: 0.45rem 0 0;
+    text-align: center;
+    font-size: 0.75rem;
+    line-height: 1.5;
+    font-style: normal;
+    color: var(--text-muted, var(--abp-muted));
+}
+
+/* photos 预览：与站点 PhotosBlock 一致的静态胶片横卷卡（仅样式，无切图 JS） */
+.abp-photos-figure {
+    container-type: inline-size;
+    margin: 0.5rem 0;
+    padding: 0;
+    border: 0;
+    background: none;
+}
+
+.abp-photos-card {
+    position: relative;
+    margin: 0;
+    padding: 0.72rem;
+    border: 1px solid var(--abp-border-color, var(--background-modifier-border));
+    border-radius: 14px;
+    background: var(--abp-surface-2, var(--background-secondary));
+}
+
+.abp-preview .abp-reel-stage {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 400px;
+    margin: 0;
+    padding: 0;
+    border-radius: 10px;
     overflow: hidden;
-    border-radius: var(--abp-radius-sm);
+    background: #101216;
+}
+
+.abp-preview .abp-reel-amb {
+    position: absolute;
+    inset: -32px;
+    width: calc(100% + 64px);
+    max-width: none;
+    height: calc(100% + 64px);
+    margin: 0;
+    object-fit: cover;
+    filter: blur(32px) brightness(0.52) saturate(1.15);
+    pointer-events: none;
+}
+
+.abp-preview .abp-reel-main {
+    position: relative;
+    z-index: 1;
+    display: block;
+    width: auto;
+    height: auto;
+    max-width: calc(100% - 16px);
+    max-height: calc(100% - 16px);
+    margin: 0;
+    border: 0;
+    border-radius: 2px;
+    object-fit: contain;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.abp-reel-bar {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.7rem;
+    min-width: 0;
+    margin-top: 0.52rem;
+    padding: 0 0.12rem;
+}
+
+.abp-reel-title {
+    min-width: 0;
+    overflow: hidden;
+    font-size: 0.85rem;
+    font-weight: 600;
+    line-height: 1.5;
+    color: var(--text-normal);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.abp-reel-meta {
+    flex: 0 0 auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.66rem;
+    line-height: 1.5;
+    color: var(--text-muted, var(--abp-muted));
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.abp-reel-strip {
+    display: flex;
+    align-items: center;
+    gap: 0.36rem;
+    margin-top: 0.5rem;
+    padding: 0.42rem 0.12rem;
+    border-top: 1px solid var(--abp-border-color, var(--background-modifier-border));
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.abp-reel-strip::-webkit-scrollbar {
+    display: none;
+}
+
+.abp-preview .abp-reel-thumb {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    height: 54px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    overflow: hidden;
+    background: transparent;
+    outline: 2px solid transparent;
+    outline-offset: -2px;
+    opacity: 0.48;
+}
+
+.abp-preview .abp-reel-thumb.is-active {
+    opacity: 1;
+    outline-color: var(--abp-accent);
+}
+
+.abp-preview .abp-reel-thumb-img {
+    display: block;
+    width: auto;
+    max-width: none;
+    height: 100%;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    object-fit: contain;
+}
+
+.abp-reel-more {
+    position: relative;
+    flex: 0 0 auto;
+    width: 96px;
+    height: 54px;
+    border-radius: 4px;
+    overflow: hidden;
+    background: #14171d;
+}
+
+.abp-preview .abp-reel-more-img {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    margin: 0;
+    object-fit: cover;
+    filter: blur(5px) brightness(0.62);
+    transform: scale(1.18);
+}
+
+.abp-reel-more-label {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(255, 255, 255, 0.96);
+    font-size: 0.68rem;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+    background: rgba(16, 18, 22, 0.2);
+}
+
+.abp-reel-note {
+    margin: 0.4rem 0 0;
+    text-align: center;
+    font-size: 0.72rem;
+    color: var(--abp-muted);
+}
+
+@container (max-width: 34rem) {
+    .abp-photos-card {
+        padding: 0.52rem;
+        border-radius: 12px;
+    }
+
+    .abp-preview .abp-reel-stage {
+        height: 300px;
+    }
+
+    .abp-preview .abp-reel-thumb {
+        height: 42px;
+    }
+
+    .abp-reel-more {
+        width: 84px;
+        height: 42px;
+    }
 }
 
 .abp-card-head {
@@ -1604,12 +1841,14 @@
     margin-bottom: 1px;
 }
 
-/* 预览中的介绍：对齐站点 figcaption（居中、小一号、弱化文字色） */
-.abp-preview .abp-photos-caption {
+/* 预览中的介绍：卡片框外的 <figcaption>，对齐站点 figcaption（居中、小一号、弱化文字色、非斜体） */
+.abp-preview .abp-photos-caption,
+.abp-photos-figure > figcaption.abp-photos-caption {
     margin: 0.45rem 0 0;
+    padding: 0;
     text-align: center;
     font-size: 0.75rem;
     line-height: 1.5;
     font-style: normal;
-    color: var(--text-muted);
+    color: var(--text-muted, var(--abp-muted));
 }

@@ -109,8 +109,14 @@ describe('Obsidian 全局 button 样式污染（0.1.4 回归守卫）', () => {
         expect(live).toContain('width: 100%');
         expect(live).toContain('max-width: 100%');
         expect(live).toContain('overflow: hidden');
-        expect(body('.abp-gallery')).toContain('minmax(min(120px, 100%), 1fr)');
-        expect(body('.abp-live-widget .abp-photo-img-wrap')).toContain('aspect-ratio: 4 / 3');
+        expect(body('.abp-gallery')).toContain('flex-direction: column');
+        expect(body('.abp-gallery-row')).toContain('display: flex');
+        // 0.1.9：photos 预览改为胶片横卷（固定舞台高 + 透明底缩略图），不再有 4:3 cover 宫格
+        const compactCss = css.replace(/\s+/g, ' ');
+        expect(compactCss).toMatch(/\.abp-preview \.abp-reel-stage \{[^}]*height: 400px/);
+        expect(compactCss).toMatch(/@container \(max-width: 34rem\) \{[\s\S]*?\.abp-preview \.abp-reel-stage \{ height: 300px/);
+        expect(compactCss).toMatch(/\.abp-preview \.abp-reel-thumb \{[^}]*background: transparent/);
+        expect(body('.abp-preview .abp-reel-main')).toContain('object-fit: contain');
         expect(body('.abp-video-poster-wrap')).toContain('aspect-ratio: 16 / 9');
         expect(body('.abp-video-poster')).toContain('object-fit: cover');
         expect(body('.abp-bookmark-body')).toContain('min-width: 0');
